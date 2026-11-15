@@ -376,7 +376,7 @@ function renderKanban(list) {
             const nextStage = stageIdx < STAGE_KEYS.length - 1 ? STAGE_KEYS[stageIdx + 1] : null;
 
             return `
-                <div class="kanban-card" draggable="true" data-project-id="${p.id}" id="card_${p.id}">
+                <div class="kanban-card" draggable="true" data-project-id="${p.id}" id="card_${p.id}" onclick="if(!event.target.closest('.card-actions')) openProjectModal(${p.id})">
                     <div class="card-top">
                         <span class="card-code">${escapeHtml(p.project_code || "SOL")}</span>
                         <span class="card-capacity">⚡ ${p.system_capacity_kw ? p.system_capacity_kw + " kW" : "Capacity -"}</span>
@@ -409,7 +409,7 @@ function renderKanban(list) {
                                 </button>
                             ` : ""}
 
-                            <button type="button" class="action-icon-btn" title="फ़ाइल खोलें / 10-स्टेप एडिट करें" onclick="openProjectModal(${p.id})">
+                            <button type="button" class="action-icon-btn" title="फ़ाइल खोलें / 10-स्टेप एडिट करें" onclick="event.stopPropagation(); openProjectModal(${p.id})">
                                 ✏️
                             </button>
 
@@ -456,7 +456,7 @@ function renderTable(list) {
         }
 
         return `
-            <tr>
+            <tr onclick="if(!event.target.closest('button')) openProjectModal(${p.id})" style="cursor:pointer;" title="फ़ाइल एडिट करने के लिए क्लिक करें">
                 <td><strong>${escapeHtml(p.project_code || "SOL")}</strong></td>
                 <td><strong>${escapeHtml(p.customer_name)}</strong><br><small style="color:#64748b;">${escapeHtml(p.address || "")}</small></td>
                 <td>${escapeHtml(p.phone || "-")}<br><small style="color:#64748b;">${escapeHtml(p.email || "")}</small></td>
@@ -468,7 +468,7 @@ function renderTable(list) {
                 <td>${p.subsidy_amount ? formatMoney(p.subsidy_amount) : (p.subsidy_status || "-")}</td>
                 <td style="text-align: right; white-space: nowrap;">
                     ${p.phone ? `<button type="button" class="action-icon-btn whatsapp" style="display:inline-flex;" onclick="sendWhatsAppUpdate(${p.id})">💬</button>` : ""}
-                    <button type="button" class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.78rem;" onclick="openProjectModal(${p.id})">✏️ एडिट</button>
+                    <button type="button" class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.78rem;" onclick="event.stopPropagation(); openProjectModal(${p.id})">✏️ एडिट</button>
                 </td>
             </tr>
         `;
@@ -531,7 +531,7 @@ async function moveStage(projectId, newStage) {
 
 // Send WhatsApp Update to Customer (Exact 10 Steps)
 function sendWhatsAppUpdate(projectId) {
-    const p = projects.find(it => it.id === projectId);
+    const p = projects.find(it => Number(it.id) === Number(projectId));
     if (!p || !p.phone) {
         alert("ग्राहक का मोबाइल नंबर उपलब्ध नहीं है।");
         return;
@@ -600,8 +600,9 @@ function openProjectModal(projectId = null) {
         cb.addEventListener("change", updateDocCountBadge);
     });
 
-    if (projectId) {
-        const p = projects.find(it => it.id === projectId);
+    let p = null;
+    if (projectId != null && projectId !== "") {
+        p = projects.find(it => Number(it.id) === Number(projectId));
         if (p) {
             $("modalTitle").textContent = `📁 ${p.customer_name} (${p.project_code || "SOL"})`;
             $("modalSubhead").textContent = `${p.system_capacity_kw ? p.system_capacity_kw + " kW" : ""} · 📞 ${p.phone || ""} · 📧 ${p.email || ""} · Deal: ${p.deal_amount ? formatMoney(p.deal_amount) : "-"}`;
@@ -645,7 +646,7 @@ function openProjectModal(projectId = null) {
         updateDocCountBadge();
     }
 
-    const targetTab = projectId && p ? (STAGE_TAB_MAP[p.current_stage || "create_customer"] || "tab1") : "tab1";
+    const targetTab = p ? (STAGE_TAB_MAP[p.current_stage || "create_customer"] || "tab1") : "tab1";
     switchTab(targetTab);
     $("projectModal").classList.remove("hidden");
 }
@@ -910,3 +911,11 @@ $("deleteProjectBtn").addEventListener("click", async function() {
 
 // Initial boot
 loadProjects();
+
+
+// Global window bindings for inline HTML onclick handlers
+window.openProjectModal = openProjectModal;
+window.closeProjectModal = closeProjectModal;
+window.moveStage = moveStage;
+window.sendWhatsAppUpdate = sendWhatsAppUpdate;
+window.switchTab = switchTab;

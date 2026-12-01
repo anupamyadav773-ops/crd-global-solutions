@@ -854,3 +854,43 @@ th.col-action, td.col-action {
 .history-table tbody tr:hover {
     background: #f8fafc;
 }
+
+/* Server-side pagination controls */
+.pagination-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 18px;
+    padding: 12px 18px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+}
+
+.pagination-left, .pagination-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.pagination-select, .pagination-btn {
+    min-height: 34px;
+    padding: 5px 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #ffffff;
+    color: #334155;
+    cursor: pointer;
+}
+
+.pagination-btn.active {
+    background: #ff6600;
+    border-color: #ff6600;
+    color: #ffffff;
+}
+
+.pagination-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.pagination-ellipsis, .pagination-info { color: #64748b; }

@@ -16,18 +16,13 @@ const salesPager = typeof createPagination === "function" ? createPagination({
     paginationControlsId: "paginationControls",
     defaultPageSize: 10,
     onPageChange: function(page, size) {
-        renderSalesRows();
+        loadSalesInvoices(page, size);
     }
 }) : null;
 
-function renderSalesRows() {
-    if (salesPager) {
-        const pageSlice = salesPager.getSlice(allInvoices);
-        renderInvoices(pageSlice);
-        salesPager.render(allInvoices.length);
-    } else {
-        renderInvoices(allInvoices);
-    }
+function renderSalesRows(total) {
+    renderInvoices(allInvoices);
+    if (salesPager) salesPager.render(total);
 }
 
 function money(value) {
@@ -97,10 +92,14 @@ function renderInvoices(rows) {
     });
 }
 
-async function loadSalesInvoices() {
+async function loadSalesInvoices(page, pageSize) {
     try {
         const params = new URLSearchParams();
+        const currentPage = page || (salesPager ? salesPager.getCurrentPage() : 1);
+        const size = pageSize || (salesPager ? salesPager.getPageSize() : 10);
         params.set("document_type", "Invoice");
+        params.set("page", currentPage);
+        params.set("page_size", size);
         if (searchInvoiceNumber.value.trim()) params.set("invoice_number", searchInvoiceNumber.value.trim());
         if (searchCustomer.value.trim()) params.set("customer", searchCustomer.value.trim());
         if (fromDate.value) params.set("from_date", fromDate.value);
@@ -112,14 +111,12 @@ async function loadSalesInvoices() {
 
         if (!result.success) {
             allInvoices = [];
-            if (salesPager) salesPager.resetPage();
-            renderSalesRows();
+            renderSalesRows(0);
             return;
         }
 
         allInvoices = result.invoices || [];
-        if (salesPager) salesPager.resetPage();
-        renderSalesRows();
+        renderSalesRows(result.total || 0);
     } catch (error) {
         console.error("Sales list load error:", error);
         salesTableBody.innerHTML = '<tr><td colspan="10" class="empty-message">Unable to load sales invoices.</td></tr>';
@@ -128,12 +125,14 @@ async function loadSalesInvoices() {
 
 filterForm.addEventListener("submit", function(event) {
     event.preventDefault();
-    loadSalesInvoices();
+    if (salesPager) salesPager.resetPage();
+    loadSalesInvoices(1);
 });
 
 resetFilters.addEventListener("click", function() {
     filterForm.reset();
-    loadSalesInvoices();
+    if (salesPager) salesPager.resetPage();
+    loadSalesInvoices(1);
 });
 
 function openPreviewModal() {

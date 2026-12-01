@@ -5957,7 +5957,13 @@ def get_customers():
 
     try:
         search = request.args.get("search", "").strip()
+        page_arg = request.args.get("page")
+        page_size_arg = request.args.get("page_size")
+        use_pagination = page_arg is not None or page_size_arg is not None
+        page = max(1, int(page_arg or 1))
+        page_size = min(100, max(1, int(page_size_arg or 10)))
         params = []
+        customer_filter = ""
         sql = """
             SELECT
                 c.id,
@@ -5993,24 +5999,35 @@ def get_customers():
         if search:
             digits = re.sub(r"\D", "", search)
             if digits and len(digits) >= 5:
-                sql += " WHERE (c.customer_name LIKE %s OR c.mobile LIKE %s OR RIGHT(REGEXP_REPLACE(c.mobile, '[^0-9]', ''), 10) LIKE %s) "
+                customer_filter = " WHERE (c.customer_name LIKE %s OR c.mobile LIKE %s OR RIGHT(REGEXP_REPLACE(c.mobile, '[^0-9]', ''), 10) LIKE %s) "
                 params = [f"%{search}%", f"%{search}%", f"%{digits[-10:]}%"]
             else:
-                sql += " WHERE (c.customer_name LIKE %s OR c.mobile LIKE %s OR c.address LIKE %s) "
-                params = [f"%{search}%", f"%{search}%", f"%{search}%"]
+                customer_filter = " WHERE (c.customer_name LIKE %s OR c.mobile LIKE %s OR c.email LIKE %s OR c.address LIKE %s) "
+                params = [f"%{search}%", f"%{search}%", f"%{search}%", f"%{search}%"]
+            sql += customer_filter
 
-        sql += " ORDER BY c.id DESC"
-        g.cursor.execute(sql, tuple(params))
+        if use_pagination:
+            count_sql = "SELECT COUNT(*) AS total FROM customers c" + customer_filter
+            g.cursor.execute(count_sql, tuple(params))
+            total = int((g.cursor.fetchone() or {}).get("total", 0))
+            sql += " ORDER BY c.id DESC LIMIT %s OFFSET %s"
+            g.cursor.execute(sql, tuple(params + [page_size, (page - 1) * page_size]))
+        else:
+            sql += " ORDER BY c.id DESC"
+            g.cursor.execute(sql, tuple(params))
 
         customers = g.cursor.fetchall()
         for cust in customers:
             cust["opening_balance"] = float(cust.get("opening_balance") or 0)
             cust["outstanding_balance"] = float(cust.get("outstanding_balance") or 0)
 
-        return jsonify({
+        response = {
             "success": True,
             "customers": customers
-        })
+        }
+        if use_pagination:
+            response.update({"total": total, "page": page, "page_size": page_size})
+        return jsonify(response)
 
     except Exception as e:
 
@@ -7307,10 +7324,28 @@ def add_unit():
 def get_products():
 
     try:
+        search = (request.args.get("search") or "").strip()
+        page_arg = request.args.get("page")
+        page_size_arg = request.args.get("page_size")
+        use_pagination = page_arg is not None or page_size_arg is not None
+        page = max(1, int(page_arg or 1))
+        page_size = min(100, max(1, int(page_size_arg or 10)))
+        params = []
+        where_sql = ""
+        if search:
+            where_sql = " WHERE product_name LIKE %s OR category LIKE %s OR brand LIKE %s OR item_type LIKE %s"
+            like = f"%{search}%"
+            params = [like, like, like, like]
 
-        sql = "SELECT * FROM products ORDER BY id DESC"
-
-        g.cursor.execute(sql)
+        sql = "SELECT * FROM products" + where_sql
+        if use_pagination:
+            g.cursor.execute("SELECT COUNT(*) AS total FROM products" + where_sql, tuple(params))
+            total = int((g.cursor.fetchone() or {}).get("total", 0))
+            sql += " ORDER BY id DESC LIMIT %s OFFSET %s"
+            g.cursor.execute(sql, tuple(params + [page_size, (page - 1) * page_size]))
+        else:
+            sql += " ORDER BY id DESC"
+            g.cursor.execute(sql, tuple(params))
 
         products = g.cursor.fetchall()
 
@@ -7346,10 +7381,13 @@ def get_products():
                 p["display_unit"] = u1
                 p["display_stock"] = f"{int(stk) if stk.is_integer() else stk}"
 
-        return jsonify({
+        response = {
             "success": True,
             "products": products
-        })
+        }
+        if use_pagination:
+            response.update({"total": total, "page": page, "page_size": page_size})
+        return jsonify(response)
 
     except Exception as e:
 
@@ -9940,6 +9978,11 @@ def get_sales_list():
         to_date = normalize_date_string(request.args.get("to_date"))
         payment_status = (request.args.get("payment_status") or "").strip()
         document_type = (request.args.get("document_type") or request.args.get("type") or "").strip()
+        page_arg = request.args.get("page")
+        page_size_arg = request.args.get("page_size")
+        use_pagination = page_arg is not None or page_size_arg is not None
+        page = max(1, int(page_arg or 1))
+        page_size = min(100, max(1, int(page_size_arg or 10)))
 
         sql = """
             SELECT
@@ -9993,9 +10036,16 @@ def get_sales_list():
             # Default: only standard sales invoices (exclude quotations from general sales list)
             sql += " AND (si.document_type IS NULL OR si.document_type = 'Invoice' OR si.document_type != 'Quotation') "
 
-        sql += " ORDER BY si.invoice_date DESC, si.id DESC "
-
-        g.cursor.execute(sql, tuple(params))
+        if use_pagination:
+            from_index = sql.index("FROM sales_invoices")
+            count_sql = "SELECT COUNT(*) AS total " + sql[from_index:]
+            g.cursor.execute(count_sql, tuple(params))
+            total = int((g.cursor.fetchone() or {}).get("total", 0))
+            sql += " ORDER BY si.invoice_date DESC, si.id DESC LIMIT %s OFFSET %s "
+            g.cursor.execute(sql, tuple(params + [page_size, (page - 1) * page_size]))
+        else:
+            sql += " ORDER BY si.invoice_date DESC, si.id DESC "
+            g.cursor.execute(sql, tuple(params))
         rows = g.cursor.fetchall()
 
         invoices = []
@@ -10018,11 +10068,14 @@ def get_sales_list():
                 "customer_id": row.get("customer_id")
             })
 
-        return jsonify({
+        response = {
             "success": True,
             "invoices": invoices,
             "total": len(invoices)
-        })
+        }
+        if use_pagination:
+            response.update({"total": total, "page": page, "page_size": page_size})
+        return jsonify(response)
 
     except Exception as e:
         print("Get Sales List Error:", e)

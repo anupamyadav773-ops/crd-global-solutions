@@ -10,7 +10,7 @@
 
     <title>CRD Global Solutions - Products</title>
 
-    <link rel="stylesheet" href="product-list.css?v=2.4">
+    <link rel="stylesheet" href="product-list.css?v=2.5">
 
 </head>
 
@@ -150,6 +150,20 @@
 
             </table>
 
+        </div>
+
+        <div class="pagination-bar">
+            <div class="pagination-left">
+                <label for="pageSizeSelect">Show:</label>
+                <select id="pageSizeSelect" class="pagination-select">
+                    <option value="10">10</option>
+                    <option value="25">25</option>
+                    <option value="50">50</option>
+                    <option value="100">100</option>
+                </select>
+                <span class="pagination-info" id="paginationInfo">Showing 0 of 0 entries</span>
+            </div>
+            <div class="pagination-controls" id="paginationControls"></div>
         </div>
 
     </div>

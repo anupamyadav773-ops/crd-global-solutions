@@ -5,6 +5,7 @@ let allCustomers = [];
 let currentFilteredCustomers = [];
 let currentLedgerCustomerId = null;
 let currentLedgerData = null;
+let customerSearchTimer = null;
 
 const customerPager = typeof createPagination === "function" ? createPagination({
     pageSizeSelectId: "pageSizeSelect",
@@ -12,39 +13,37 @@ const customerPager = typeof createPagination === "function" ? createPagination(
     paginationControlsId: "paginationControls",
     defaultPageSize: 10,
     onPageChange: function(page, size) {
-        renderCustomerRows();
+        loadCustomers(page, size);
     }
 }) : null;
 
-function renderCustomerRows() {
-    if (customerPager) {
-        const pageSlice = customerPager.getSlice(currentFilteredCustomers);
-        displayCustomers(pageSlice);
-        customerPager.render(currentFilteredCustomers.length);
-    } else {
-        displayCustomers(currentFilteredCustomers);
-    }
+function renderCustomerRows(total) {
+    displayCustomers(currentFilteredCustomers);
+    if (customerPager) customerPager.render(total);
 }
 
 // ==========================================
 // LOAD CUSTOMERS
 // ==========================================
 
-async function loadCustomers() {
+async function loadCustomers(page, pageSize) {
     try {
-        const response = await fetch(API_BASE_URL + "/customers");
+        const currentPage = page || (customerPager ? customerPager.getCurrentPage() : 1);
+        const size = pageSize || (customerPager ? customerPager.getPageSize() : 10);
+        const params = new URLSearchParams({ page: currentPage, page_size: size });
+        const search = searchInput.value.trim();
+        if (search) params.set("search", search);
+        const response = await fetch(API_BASE_URL + "/customers?" + params.toString());
         const result = await response.json();
 
         if (result.success) {
             allCustomers = result.customers || [];
             currentFilteredCustomers = allCustomers;
-            if (customerPager) customerPager.resetPage();
-            renderCustomerRows();
+            renderCustomerRows(result.total || 0);
         } else {
             allCustomers = [];
             currentFilteredCustomers = [];
-            if (customerPager) customerPager.resetPage();
-            renderCustomerRows();
+            renderCustomerRows(0);
             showMessage(result.message || "Failed to load customers.");
         }
     } catch (error) {
@@ -126,17 +125,9 @@ function escapeHtml(str) {
 // ==========================================
 
 searchInput.addEventListener("input", function() {
-    const searchText = searchInput.value.toLowerCase().trim();
-
-    currentFilteredCustomers = allCustomers.filter(function(customer) {
-        const name = (customer.customer_name || "").toLowerCase();
-        const mobile = (customer.mobile || "").toLowerCase();
-        const email = (customer.email || "").toLowerCase();
-        return name.includes(searchText) || mobile.includes(searchText) || email.includes(searchText);
-    });
-
     if (customerPager) customerPager.resetPage();
-    renderCustomerRows();
+    clearTimeout(customerSearchTimer);
+    customerSearchTimer = setTimeout(() => loadCustomers(1), 250);
 });
 
 

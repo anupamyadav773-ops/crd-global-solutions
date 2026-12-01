@@ -11,18 +11,32 @@ const importFileInput =
     document.getElementById("importFileInput");
 
 let allProducts = [];
+let productSearchTimer = null;
+const productPager = typeof createPagination === "function" ? createPagination({
+    pageSizeSelectId: "pageSizeSelect",
+    paginationInfoId: "paginationInfo",
+    paginationControlsId: "paginationControls",
+    defaultPageSize: 10,
+    onPageChange: function(page, size) { loadProducts(page, size); }
+}) : null;
 
 
 // ==========================================
 // LOAD PRODUCTS
 // ==========================================
 
-async function loadProducts() {
+async function loadProducts(page, pageSize) {
 
     try {
 
+        const currentPage = page || (productPager ? productPager.getCurrentPage() : 1);
+        const size = pageSize || (productPager ? productPager.getPageSize() : 10);
+        const params = new URLSearchParams({ page: currentPage, page_size: size });
+        const search = searchInput.value.trim();
+        if (search) params.set("search", search);
+
         const response = await fetch(
-            "API_BASE_URL/products?_t=" + Date.now(),
+            "API_BASE_URL/products?" + params.toString(),
             { cache: "no-store" }
         );
 
@@ -33,6 +47,7 @@ async function loadProducts() {
             allProducts = result.products;
 
             displayProducts(allProducts);
+            if (productPager) productPager.render(result.total || 0);
 
         } else {
 
@@ -297,57 +312,9 @@ searchInput.addEventListener(
     "input",
     function() {
 
-        const searchText =
-            searchInput.value
-                .toLowerCase()
-                .trim();
-
-
-        const filteredProducts =
-            allProducts.filter(
-                function(product) {
-
-                    const name =
-                        (
-                            product.product_name
-                            || ""
-                        ).toLowerCase();
-
-
-                    const category =
-                        (
-                            product.category
-                            || ""
-                        ).toLowerCase();
-
-
-                    const brand =
-                        (
-                            product.brand
-                            || ""
-                        ).toLowerCase();
-
-                    const itemType =
-                        (
-                            product.item_type
-                            || "Product"
-                        ).toLowerCase();
-
-
-                    return (
-                        name.includes(searchText) ||
-                        category.includes(searchText) ||
-                        brand.includes(searchText) ||
-                        itemType.includes(searchText)
-                    );
-
-                }
-            );
-
-
-        displayProducts(
-            filteredProducts
-        );
+        if (productPager) productPager.resetPage();
+        clearTimeout(productSearchTimer);
+        productSearchTimer = setTimeout(() => loadProducts(1), 250);
 
     }
 );

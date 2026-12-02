@@ -36,7 +36,7 @@ const reportConfig = {
         summary: [
             { key: 'total_sales', label: 'Total Sales' },
             { key: 'total_cost', label: 'Total Cost (COGS)' },
-            { key: 'total_profit', label: 'Total Profit / Loss' },
+            { key: 'total_profit', label: 'Gross Profit / Loss' },
             { key: 'invoice_count', label: 'Invoices' },
             { key: 'total_tax', label: 'Total Tax' },
             { key: 'total_discount', label: 'Discount' }
@@ -317,10 +317,10 @@ function renderSummary(summary, type) {
     const isService = type === 'services';
     const cards = (config.summary || []).map((item) => {
         const value = summary?.[item.key] ?? 0;
-        const isCurrency = ['total_sales', 'total_cost', 'total_profit', 'total_discount', 'total_tax', 'net_sales', 'total_purchases', 'net_purchases', 'total_expenses', 'paid_expenses', 'pending_expenses', 'revenue', 'cost', 'expenses', 'net_profit', 'net_loss', 'total_receivable', 'paid_amount', 'outstanding_amount', 'stock_value', 'total_stock_value'].includes(item.key) || item.key.endsWith('_value');
+        const isCurrency = ['total_sales', 'total_cost', 'total_profit', 'cogs', 'gross_profit', 'total_discount', 'total_tax', 'net_sales', 'total_purchases', 'net_purchases', 'total_expenses', 'paid_expenses', 'pending_expenses', 'revenue', 'cost', 'expenses', 'net_profit', 'net_loss', 'total_receivable', 'paid_amount', 'outstanding_amount', 'stock_value', 'total_stock_value'].includes(item.key) || item.key.endsWith('_value');
         let display = isCurrency ? money(value) : value;
         let valueStyle = '';
-        if (item.key === 'total_profit' || item.key === 'net_profit') {
+        if (item.key === 'total_profit' || item.key === 'gross_profit' || item.key === 'net_profit') {
             const numVal = Number(value || 0);
             if (numVal > 0) {
                 display = `+ ${money(numVal)}`;

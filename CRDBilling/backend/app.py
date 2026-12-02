@@ -2932,6 +2932,85 @@ def delete_account_transfer(transfer_id):
         return jsonify({"success": False, "message": str(e)}), 500
 
 
+def compute_invoice_cogs_map(invoice_ids):
+    """Return {invoice_id: total_cogs} for non-Service items using saved cost_rate, product purchase_price, or latest purchase rate."""
+    if not invoice_ids:
+        return {}
+
+    placeholders = ", ".join(["%s"] * len(invoice_ids))
+    g.cursor.execute(
+        f"""
+        SELECT
+            sii.invoice_id,
+            sii.product_id,
+            COALESCE(sii.base_quantity, sii.quantity, 0) AS qty,
+            COALESCE(sii.cost_rate, 0) AS item_cost_rate,
+            COALESCE(p.purchase_price, 0) AS product_purchase_price,
+            COALESCE(p.item_type, 'Product') AS item_type
+        FROM sales_invoice_items sii
+        LEFT JOIN products p ON p.id = sii.product_id
+        WHERE sii.invoice_id IN ({placeholders})
+        """,
+        tuple(invoice_ids),
+    )
+    items = g.cursor.fetchall()
+
+    missing_cost_pids = sorted({
+        int(it["product_id"])
+        for it in items
+        if it.get("product_id")
+        and str(it.get("item_type") or "Product") != "Service"
+        and float(it.get("item_cost_rate") or 0) <= 0
+        and float(it.get("product_purchase_price") or 0) <= 0
+    })
+
+    latest_purchase_cost = {}
+    if missing_cost_pids:
+        pid_placeholders = ", ".join(["%s"] * len(missing_cost_pids))
+        g.cursor.execute(
+            f"""
+            SELECT
+                pii.product_id,
+                pii.line_total,
+                pii.rate,
+                pii.conversion_factor,
+                COALESCE(NULLIF(pii.base_quantity, 0), NULLIF(pii.quantity, 0), 1) AS qty
+            FROM purchase_invoice_items pii
+            INNER JOIN (
+                SELECT product_id, MAX(id) AS max_id
+                FROM purchase_invoice_items
+                WHERE product_id IN ({pid_placeholders})
+                  AND (rate > 0 OR line_total > 0)
+                GROUP BY product_id
+            ) latest ON latest.max_id = pii.id
+            """,
+            tuple(missing_cost_pids),
+        )
+        for pr in g.cursor.fetchall():
+            pid = int(pr["product_id"])
+            line_tot = float(pr.get("line_total") or 0)
+            base_qty = float(pr.get("qty") or 1)
+            if line_tot > 0 and base_qty > 0:
+                latest_purchase_cost[pid] = line_tot / base_qty
+            else:
+                conv = float(pr.get("conversion_factor") or 1) or 1.0
+                latest_purchase_cost[pid] = float(pr.get("rate") or 0) / conv
+
+    cost_by_invoice = defaultdict(float)
+    for it in items:
+        if str(it.get("item_type") or "Product") == "Service":
+            continue
+        qty = float(it.get("qty") or 0)
+        unit_cost = float(it.get("item_cost_rate") or 0)
+        if unit_cost <= 0:
+            unit_cost = float(it.get("product_purchase_price") or 0)
+        if unit_cost <= 0 and it.get("product_id"):
+            unit_cost = latest_purchase_cost.get(int(it["product_id"]), 0.0)
+        cost_by_invoice[int(it["invoice_id"])] += qty * unit_cost
+
+    return {int(inv_id): round(cost_by_invoice.get(int(inv_id), 0.0), 2) for inv_id in invoice_ids}
+
+
 @app.route("/reports/valuation", methods=["GET"])
 def reports_valuation():
     try:
@@ -3029,25 +3108,19 @@ def reports_valuation():
         formula_string = " + ".join(formula_parts)
 
         # 5. Period Net Profit (Revenue - COGS - Expenses)
-        # Sales revenue
+        # Sales revenue & matching invoice IDs
         g.cursor.execute("""
-            SELECT COALESCE(SUM(grand_total), 0) AS total_sales
+            SELECT id, grand_total
             FROM sales_invoices
             WHERE (document_type IS NULL OR document_type != 'Quotation')
               AND DATE(invoice_date) >= %s AND DATE(invoice_date) <= %s
         """, (from_date, to_date))
-        period_revenue = float(g.cursor.fetchone()["total_sales"] or 0)
+        period_sales_rows = g.cursor.fetchall()
+        period_revenue = sum(float(r.get("grand_total") or 0) for r in period_sales_rows)
 
-        # COGS
-        g.cursor.execute("""
-            SELECT COALESCE(SUM(sii.quantity * sii.cost_rate), 0) AS total_cost
-            FROM sales_invoice_items sii
-            INNER JOIN sales_invoices si ON si.id = sii.invoice_id AND (si.document_type IS NULL OR si.document_type != 'Quotation')
-            INNER JOIN products p ON p.id = sii.product_id
-            WHERE COALESCE(p.item_type, 'Product') <> 'Service'
-              AND DATE(si.invoice_date) >= %s AND DATE(si.invoice_date) <= %s
-        """, (from_date, to_date))
-        period_cogs = float(g.cursor.fetchone()["total_cost"] or 0)
+        # COGS (unified across Sales Report, Profit & Loss, and Valuation)
+        period_inv_ids = [int(r["id"]) for r in period_sales_rows if r.get("id") is not None]
+        period_cogs = round(sum(compute_invoice_cogs_map(period_inv_ids).values()), 2)
 
         # Expenses
         g.cursor.execute("""
@@ -13135,86 +13208,11 @@ def attach_sales_bill_profit(rows):
         return
 
     invoice_ids = [int(row["id"]) for row in rows if row.get("id") is not None]
-    if not invoice_ids:
-        for row in rows:
-            row["bill_cost"] = 0.0
-            row["bill_profit"] = round(float(row.get("grand_total") or 0), 2)
-        return
-
-    placeholders = ", ".join(["%s"] * len(invoice_ids))
-    g.cursor.execute(
-        f"""
-        SELECT
-            sii.invoice_id,
-            sii.product_id,
-            COALESCE(sii.base_quantity, sii.quantity, 0) AS qty,
-            COALESCE(sii.cost_rate, 0) AS item_cost_rate,
-            COALESCE(p.purchase_price, 0) AS product_purchase_price,
-            COALESCE(p.item_type, 'Product') AS item_type
-        FROM sales_invoice_items sii
-        LEFT JOIN products p ON p.id = sii.product_id
-        WHERE sii.invoice_id IN ({placeholders})
-        """,
-        tuple(invoice_ids),
-    )
-    items = g.cursor.fetchall()
-
-    missing_cost_pids = sorted({
-        int(it["product_id"])
-        for it in items
-        if it.get("product_id")
-        and str(it.get("item_type") or "Product") != "Service"
-        and float(it.get("item_cost_rate") or 0) <= 0
-        and float(it.get("product_purchase_price") or 0) <= 0
-    })
-
-    latest_purchase_cost = {}
-    if missing_cost_pids:
-        pid_placeholders = ", ".join(["%s"] * len(missing_cost_pids))
-        g.cursor.execute(
-            f"""
-            SELECT
-                pii.product_id,
-                pii.line_total,
-                pii.rate,
-                pii.conversion_factor,
-                COALESCE(NULLIF(pii.base_quantity, 0), NULLIF(pii.quantity, 0), 1) AS qty
-            FROM purchase_invoice_items pii
-            INNER JOIN (
-                SELECT product_id, MAX(id) AS max_id
-                FROM purchase_invoice_items
-                WHERE product_id IN ({pid_placeholders})
-                  AND (rate > 0 OR line_total > 0)
-                GROUP BY product_id
-            ) latest ON latest.max_id = pii.id
-            """,
-            tuple(missing_cost_pids),
-        )
-        for pr in g.cursor.fetchall():
-            pid = int(pr["product_id"])
-            line_tot = float(pr.get("line_total") or 0)
-            base_qty = float(pr.get("qty") or 1)
-            if line_tot > 0 and base_qty > 0:
-                latest_purchase_cost[pid] = line_tot / base_qty
-            else:
-                conv = float(pr.get("conversion_factor") or 1) or 1.0
-                latest_purchase_cost[pid] = float(pr.get("rate") or 0) / conv
-
-    cost_by_invoice = defaultdict(float)
-    for it in items:
-        if str(it.get("item_type") or "Product") == "Service":
-            continue
-        qty = float(it.get("qty") or 0)
-        unit_cost = float(it.get("item_cost_rate") or 0)
-        if unit_cost <= 0:
-            unit_cost = float(it.get("product_purchase_price") or 0)
-        if unit_cost <= 0 and it.get("product_id"):
-            unit_cost = latest_purchase_cost.get(int(it["product_id"]), 0.0)
-        cost_by_invoice[int(it["invoice_id"])] += qty * unit_cost
+    cost_by_invoice = compute_invoice_cogs_map(invoice_ids)
 
     for row in rows:
-        inv_id = int(row["id"])
-        bill_cost = round(cost_by_invoice.get(inv_id, 0.0), 2)
+        inv_id = int(row["id"]) if row.get("id") is not None else None
+        bill_cost = cost_by_invoice.get(inv_id, 0.0) if inv_id is not None else 0.0
         grand_total = float(row.get("grand_total") or 0)
         row["bill_cost"] = bill_cost
         row["bill_profit"] = round(grand_total - bill_cost, 2)
@@ -13454,16 +13452,9 @@ def reports_profit_loss():
         to_date = normalize_date_string(request.args.get("to_date"))
 
         sales_sql = """
-            SELECT COALESCE(SUM(grand_total), 0) AS total_sales
+            SELECT id, grand_total
             FROM sales_invoices
             WHERE (document_type IS NULL OR document_type != 'Quotation')
-        """
-        cost_sql = """
-            SELECT COALESCE(SUM(sii.quantity * sii.cost_rate), 0) AS total_cost
-            FROM sales_invoice_items sii
-            INNER JOIN sales_invoices si ON si.id = sii.invoice_id AND (si.document_type IS NULL OR si.document_type != 'Quotation')
-            INNER JOIN products p ON p.id = sii.product_id
-            WHERE COALESCE(p.item_type, 'Product') <> 'Service'
         """
         expense_sql = """
             SELECT COALESCE(SUM(amount), 0) AS total_expenses
@@ -13474,39 +13465,38 @@ def reports_profit_loss():
         params = []
         if from_date:
             sales_sql += " AND DATE(invoice_date) >= %s "
-            cost_sql += " AND DATE(si.invoice_date) >= %s "
             expense_sql += " AND DATE(expense_date) >= %s "
             params.append(from_date)
         if to_date:
             sales_sql += " AND DATE(invoice_date) <= %s "
-            cost_sql += " AND DATE(si.invoice_date) <= %s "
             expense_sql += " AND DATE(expense_date) <= %s "
             params.append(to_date)
 
-        g.cursor.execute(sales_sql, tuple(params[:len(params)] if False else tuple(params)))
-        sales_total = float(g.cursor.fetchone()["total_sales"] or 0)
+        g.cursor.execute(sales_sql, tuple(params))
+        sales_rows = g.cursor.fetchall()
+        sales_total = round(sum(float(r.get("grand_total") or 0) for r in sales_rows), 2)
 
-        g.cursor.execute(cost_sql, tuple(params))
-        purchase_total = float(g.cursor.fetchone()["total_cost"] or 0)
+        inv_ids = [int(r["id"]) for r in sales_rows if r.get("id") is not None]
+        purchase_total = round(sum(compute_invoice_cogs_map(inv_ids).values()), 2)
 
-        g.cursor.execute(expense_sql, tuple(params[:len(params)] if False else tuple(params)))
+        g.cursor.execute(expense_sql, tuple(params))
         expense_total = float(g.cursor.fetchone()["total_expenses"] or 0)
 
-        gross_profit = sales_total - purchase_total
-        net_profit = gross_profit - expense_total
+        gross_profit = round(sales_total - purchase_total, 2)
+        net_profit = round(gross_profit - expense_total, 2)
 
         return jsonify({
             "success": True,
             "report_name": "Profit & Loss",
             "summary": {
-                "revenue": round(sales_total, 2),
-                "cost": round(purchase_total, 2),
-                "cogs": round(purchase_total, 2),
-                "gross_profit": round(gross_profit, 2),
+                "revenue": sales_total,
+                "cost": purchase_total,
+                "cogs": purchase_total,
+                "gross_profit": gross_profit,
                 "expenses": round(expense_total, 2),
-                "net_profit": round(net_profit, 2),
+                "net_profit": net_profit,
                 "net_loss": round(abs(net_profit) if net_profit < 0 else 0, 2),
-                "note": "COGS is based on the saved sales_invoice_items.cost_rate for product items only; service items are excluded."
+                "note": "COGS matches Sales Report (uses saved cost_rate, product purchase_price, or latest purchase rate for product items)."
             }
         })
 

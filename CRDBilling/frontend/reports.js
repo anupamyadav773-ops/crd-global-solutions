@@ -35,6 +35,8 @@ const reportConfig = {
         endpoint: '/reports/sales',
         summary: [
             { key: 'total_sales', label: 'Total Sales' },
+            { key: 'total_cost', label: 'Total Cost (COGS)' },
+            { key: 'total_profit', label: 'Total Profit / Loss' },
             { key: 'invoice_count', label: 'Invoices' },
             { key: 'total_tax', label: 'Total Tax' },
             { key: 'total_discount', label: 'Discount' }
@@ -47,6 +49,8 @@ const reportConfig = {
             { label: 'Discount', key: 'discount', type: 'currency' },
             { label: 'Tax', key: 'tax_amount', type: 'currency' },
             { label: 'Grand Total', key: 'grand_total', type: 'currency' },
+            { label: 'Cost (COGS)', key: 'bill_cost', type: 'currency' },
+            { label: 'Profit / Loss', key: 'bill_profit', type: 'profit_loss' },
             { label: 'Payment Method', key: 'payment_method' },
             { label: 'Payment Status', key: 'payment_status' }
         ],
@@ -313,14 +317,25 @@ function renderSummary(summary, type) {
     const isService = type === 'services';
     const cards = (config.summary || []).map((item) => {
         const value = summary?.[item.key] ?? 0;
-        const isCurrency = ['total_sales', 'total_discount', 'total_tax', 'net_sales', 'total_purchases', 'net_purchases', 'total_expenses', 'paid_expenses', 'pending_expenses', 'revenue', 'cost', 'expenses', 'net_profit', 'net_loss', 'total_receivable', 'paid_amount', 'outstanding_amount', 'stock_value', 'total_stock_value'].includes(item.key) || item.key.endsWith('_value');
-        const display = isCurrency ? money(value) : value;
+        const isCurrency = ['total_sales', 'total_cost', 'total_profit', 'total_discount', 'total_tax', 'net_sales', 'total_purchases', 'net_purchases', 'total_expenses', 'paid_expenses', 'pending_expenses', 'revenue', 'cost', 'expenses', 'net_profit', 'net_loss', 'total_receivable', 'paid_amount', 'outstanding_amount', 'stock_value', 'total_stock_value'].includes(item.key) || item.key.endsWith('_value');
+        let display = isCurrency ? money(value) : value;
+        let valueStyle = '';
+        if (item.key === 'total_profit' || item.key === 'net_profit') {
+            const numVal = Number(value || 0);
+            if (numVal > 0) {
+                display = `+ ${money(numVal)}`;
+                valueStyle = ' style="color: #15803d;"';
+            } else if (numVal < 0) {
+                display = `- ${money(Math.abs(numVal))} (Loss)`;
+                valueStyle = ' style="color: #b91c1c;"';
+            }
+        }
         const clickable = isService ? ' clickable-card' : '';
         const titleAttr = isService ? ' title="Click to filter by this status"' : '';
         return `
             <div class="summary-card${clickable}" data-service-key="${isService ? item.key : ''}"${titleAttr}>
                 <div class="label">${item.label}</div>
-                <div class="value">${display}</div>
+                <div class="value"${valueStyle}>${display}</div>
             </div>
         `;
     }).join('');
@@ -362,6 +377,16 @@ function renderTable(type, rows, summary) {
         const values = columns.map((column) => {
             let value = row[column.key];
             if (value === null || value === undefined || value === '') value = '-';
+            if (column.type === 'profit_loss') {
+                const numVal = Number(row[column.key] || 0);
+                if (numVal > 0) {
+                    return `<td><span class="profit-badge profit-pos">+ ${money(numVal)} (Profit)</span></td>`;
+                }
+                if (numVal < 0) {
+                    return `<td><span class="profit-badge profit-neg">- ${money(Math.abs(numVal))} (Loss)</span></td>`;
+                }
+                return `<td><span class="profit-badge profit-zero">${money(0)}</span></td>`;
+            }
             if (column.type === 'currency') value = money(value);
             if (column.key === 'invoice_date' || column.key === 'purchase_date' || column.key === 'expense_date' || column.key === 'service_date' || column.key === 'expected_delivery_date' || column.key === 'scrap_date') value = formatDate(value);
             if (column.key === 'rank_display') {
@@ -413,6 +438,33 @@ function renderTable(type, rows, summary) {
             return '<td>-</td>';
         }).join('');
         selectors.tableBody.innerHTML = `${normalRows}<tr class="fast-moving-grand-total">${grandTotalCells}</tr>`;
+        return;
+    }
+
+    if (type === 'sales') {
+        const totSub = rows.reduce((s, r) => s + Number(r.subtotal || 0), 0);
+        const totDisc = rows.reduce((s, r) => s + Number(r.discount || 0), 0);
+        const totTax = rows.reduce((s, r) => s + Number(r.tax_amount || 0), 0);
+        const totGrand = rows.reduce((s, r) => s + Number(r.grand_total || 0), 0);
+        const totCost = rows.reduce((s, r) => s + Number(r.bill_cost || 0), 0);
+        const totProf = rows.reduce((s, r) => s + Number(r.bill_profit || 0), 0);
+        const profBadge = totProf > 0
+            ? `<span class="profit-badge profit-pos">+ ${money(totProf)} (Profit)</span>`
+            : totProf < 0
+                ? `<span class="profit-badge profit-neg">- ${money(Math.abs(totProf))} (Loss)</span>`
+                : `<span class="profit-badge profit-zero">${money(0)}</span>`;
+
+        const totalCells = columns.map((column) => {
+            if (column.key === 'invoice_number') return '<td><strong>Grand Total</strong></td>';
+            if (column.key === 'subtotal') return `<td><strong>${money(totSub)}</strong></td>`;
+            if (column.key === 'discount') return `<td><strong>${money(totDisc)}</strong></td>`;
+            if (column.key === 'tax_amount') return `<td><strong>${money(totTax)}</strong></td>`;
+            if (column.key === 'grand_total') return `<td><strong>${money(totGrand)}</strong></td>`;
+            if (column.key === 'bill_cost') return `<td><strong>${money(totCost)}</strong></td>`;
+            if (column.key === 'bill_profit') return `<td>${profBadge}</td>`;
+            return '<td>-</td>';
+        }).join('');
+        selectors.tableBody.innerHTML = `${normalRows}<tr class="sales-grand-total">${totalCells}</tr>`;
         return;
     }
 

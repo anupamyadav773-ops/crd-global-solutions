@@ -13129,6 +13129,97 @@ def dashboard_summary():
 # REPORTS
 # ==========================================
 
+def attach_sales_bill_profit(rows):
+    """Attach bill_cost (COGS) and bill_profit (grand_total - bill_cost) to each sales report row."""
+    if not rows:
+        return
+
+    invoice_ids = [int(row["id"]) for row in rows if row.get("id") is not None]
+    if not invoice_ids:
+        for row in rows:
+            row["bill_cost"] = 0.0
+            row["bill_profit"] = round(float(row.get("grand_total") or 0), 2)
+        return
+
+    placeholders = ", ".join(["%s"] * len(invoice_ids))
+    g.cursor.execute(
+        f"""
+        SELECT
+            sii.invoice_id,
+            sii.product_id,
+            COALESCE(sii.base_quantity, sii.quantity, 0) AS qty,
+            COALESCE(sii.cost_rate, 0) AS item_cost_rate,
+            COALESCE(p.purchase_price, 0) AS product_purchase_price,
+            COALESCE(p.item_type, 'Product') AS item_type
+        FROM sales_invoice_items sii
+        LEFT JOIN products p ON p.id = sii.product_id
+        WHERE sii.invoice_id IN ({placeholders})
+        """,
+        tuple(invoice_ids),
+    )
+    items = g.cursor.fetchall()
+
+    missing_cost_pids = sorted({
+        int(it["product_id"])
+        for it in items
+        if it.get("product_id")
+        and str(it.get("item_type") or "Product") != "Service"
+        and float(it.get("item_cost_rate") or 0) <= 0
+        and float(it.get("product_purchase_price") or 0) <= 0
+    })
+
+    latest_purchase_cost = {}
+    if missing_cost_pids:
+        pid_placeholders = ", ".join(["%s"] * len(missing_cost_pids))
+        g.cursor.execute(
+            f"""
+            SELECT
+                pii.product_id,
+                pii.line_total,
+                pii.rate,
+                pii.conversion_factor,
+                COALESCE(NULLIF(pii.base_quantity, 0), NULLIF(pii.quantity, 0), 1) AS qty
+            FROM purchase_invoice_items pii
+            INNER JOIN (
+                SELECT product_id, MAX(id) AS max_id
+                FROM purchase_invoice_items
+                WHERE product_id IN ({pid_placeholders})
+                  AND (rate > 0 OR line_total > 0)
+                GROUP BY product_id
+            ) latest ON latest.max_id = pii.id
+            """,
+            tuple(missing_cost_pids),
+        )
+        for pr in g.cursor.fetchall():
+            pid = int(pr["product_id"])
+            line_tot = float(pr.get("line_total") or 0)
+            base_qty = float(pr.get("qty") or 1)
+            if line_tot > 0 and base_qty > 0:
+                latest_purchase_cost[pid] = line_tot / base_qty
+            else:
+                conv = float(pr.get("conversion_factor") or 1) or 1.0
+                latest_purchase_cost[pid] = float(pr.get("rate") or 0) / conv
+
+    cost_by_invoice = defaultdict(float)
+    for it in items:
+        if str(it.get("item_type") or "Product") == "Service":
+            continue
+        qty = float(it.get("qty") or 0)
+        unit_cost = float(it.get("item_cost_rate") or 0)
+        if unit_cost <= 0:
+            unit_cost = float(it.get("product_purchase_price") or 0)
+        if unit_cost <= 0 and it.get("product_id"):
+            unit_cost = latest_purchase_cost.get(int(it["product_id"]), 0.0)
+        cost_by_invoice[int(it["invoice_id"])] += qty * unit_cost
+
+    for row in rows:
+        inv_id = int(row["id"])
+        bill_cost = round(cost_by_invoice.get(inv_id, 0.0), 2)
+        grand_total = float(row.get("grand_total") or 0)
+        row["bill_cost"] = bill_cost
+        row["bill_profit"] = round(grand_total - bill_cost, 2)
+
+
 @app.route("/reports/sales", methods=["GET"])
 def reports_sales():
     try:
@@ -13179,11 +13270,19 @@ def reports_sales():
         g.cursor.execute(sql, tuple(params))
         rows = g.cursor.fetchall()
 
+        attach_sales_bill_profit(rows)
+
+        total_sales = round(sum(float(row["grand_total"] or 0) for row in rows), 2)
+        total_cost = round(sum(float(row["bill_cost"] or 0) for row in rows), 2)
+        total_profit = round(sum(float(row["bill_profit"] or 0) for row in rows), 2)
+
         summary = {
-            "total_sales": round(sum(float(row["grand_total"] or 0) for row in rows), 2),
+            "total_sales": total_sales,
+            "total_cost": total_cost,
+            "total_profit": total_profit,
             "total_discount": round(sum(float(row["discount"] or 0) for row in rows), 2),
             "total_tax": round(sum(float(row["tax_amount"] or 0) for row in rows), 2),
-            "net_sales": round(sum(float(row["grand_total"] or 0) for row in rows), 2),
+            "net_sales": total_sales,
             "invoice_count": len(rows)
         }
 
@@ -14083,8 +14182,8 @@ def export_report(report_type):
     rows = data.get("rows", [])
 
     if report_type == "sales":
-        headers = ["Invoice No.", "Date", "Customer", "Subtotal", "Discount", "Tax", "Grand Total", "Payment Method", "Payment Status"]
-        values = [[r.get("invoice_number"), r.get("invoice_date"), r.get("customer_name"), r.get("subtotal"), r.get("discount"), r.get("tax_amount"), r.get("grand_total"), r.get("payment_method"), r.get("payment_status")] for r in rows]
+        headers = ["Invoice No.", "Date", "Customer", "Subtotal", "Discount", "Tax", "Grand Total", "Cost", "Profit / Loss", "Payment Method", "Payment Status"]
+        values = [[r.get("invoice_number"), r.get("invoice_date"), r.get("customer_name"), r.get("subtotal"), r.get("discount"), r.get("tax_amount"), r.get("grand_total"), r.get("bill_cost"), r.get("bill_profit"), r.get("payment_method"), r.get("payment_status")] for r in rows]
     elif report_type == "purchases":
         headers = ["Purchase No.", "Date", "Supplier", "Subtotal", "Discount", "Tax", "Grand Total", "Payment Method", "Payment Status"]
         values = [[r.get("purchase_number"), r.get("purchase_date"), r.get("supplier_name"), r.get("subtotal"), r.get("discount"), r.get("tax_amount"), r.get("grand_total"), r.get("payment_method"), r.get("payment_status")] for r in rows]

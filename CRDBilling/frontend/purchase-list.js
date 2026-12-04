@@ -194,10 +194,6 @@ function buildPurchasePreview(data) {
         const serialText = Array.isArray(item.serials) && item.serials.length
             ? item.serials.map((s) => s.serial_number || "-").join(", ")
             : "-";
-        const warrantyText = Array.isArray(item.serials) && item.serials.length && item.serials[0] && item.serials[0].warranty_end
-            ? `Warranty Ends: ${item.serials[0].warranty_end}`
-            : "Warranty: -";
-
         return `
             <tr>
                 <td>${escapeHtml(item.product_name || "-")}</td>
@@ -206,7 +202,7 @@ function buildPurchasePreview(data) {
                 <td>${escapeHtml(item.discount || 0)}</td>
                 <td>${Number(item.gst_rate || 0)}%</td>
                 <td>${escapeHtml(formatMoney(item.line_total || 0))}</td>
-                <td>${escapeHtml(serialText)}<br>${escapeHtml(warrantyText)}</td>
+                <td>${escapeHtml(serialText)}</td>
             </tr>
         `;
     }).join("");
@@ -249,7 +245,7 @@ function buildPurchasePreview(data) {
                         <th>Discount</th>
                         <th>GST</th>
                         <th>Amount</th>
-                        <th>Serial / Warranty</th>
+                        <th>Serial Number</th>
                     </tr>
                 </thead>
                 <tbody>${itemsHtml || '<tr><td colspan="7">No items added</td></tr>'}</tbody>

@@ -653,27 +653,6 @@ async function addProductRow(initialData = null) {
 
         <td>
 
-            <div class="warranty-box">
-
-                <input
-                    type="date"
-                    class="warranty-start"
-                    value="${itemData && itemData.warranty_start ? itemData.warranty_start : ''}"
-                >
-
-                <input
-                    type="date"
-                    class="warranty-end"
-                    value="${itemData && itemData.warranty_end ? itemData.warranty_end : ''}"
-                >
-
-            </div>
-
-        </td>
-
-
-        <td>
-
             <button
                 type="button"
                 class="remove-item"
@@ -935,17 +914,7 @@ async function addProductRow(initialData = null) {
                     inputs[idx].value = (typeof s === "object" && s !== null) ? (s.serial_number || "") : String(s);
                 }
             });
-            if (itemData.serials[0]) {
-                const sObj = itemData.serials[0];
-                const wStart = row.querySelector(".warranty-start");
-                const wEnd = row.querySelector(".warranty-end");
-                if (sObj.warranty_start && wStart && !wStart.value) {
-                    wStart.value = sObj.warranty_start;
-                }
-                if (sObj.warranty_end && wEnd && !wEnd.value) {
-                    wEnd.value = sObj.warranty_end;
-                }
-            }
+
         }
     } else {
         renderSerialFields();
@@ -1285,8 +1254,6 @@ async function savePurchase() {
         const quantity = Number(row.querySelector(".qty-input").value) || 0;
         const rate = Number(row.querySelector(".rate-input").value) || 0;
         const gstRate = Number(row.querySelector(".gst-input").value) || 0;
-        const warrantyStart = row.querySelector(".warranty-start")?.value || null;
-        const warrantyEnd = row.querySelector(".warranty-end")?.value || null;
         const grossTotal = quantity * rate;
         let taxable = 0;
         let gstAmount = 0;
@@ -1346,9 +1313,7 @@ async function savePurchase() {
             discount: 0,
             line_total: lineTotal,
             serial_number: serialValues[0] || null,
-            serial_numbers: shouldTrackSerial ? serialValues : [],
-            warranty_start: warrantyStart,
-            warranty_end: warrantyEnd
+            serial_numbers: shouldTrackSerial ? serialValues : []
         });
     });
 

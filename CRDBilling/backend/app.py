@@ -396,6 +396,13 @@ def ensure_sales_schema():
         if "conversion_factor" not in pii_columns:
             cursor.execute("ALTER TABLE purchase_invoice_items ADD COLUMN conversion_factor DECIMAL(12, 4) NOT NULL DEFAULT 1.0000 AFTER base_quantity")
 
+        for legacy_col in ("warranty_start", "warranty_end"):
+            if legacy_col in pii_columns:
+                try:
+                    cursor.execute(f"ALTER TABLE purchase_invoice_items DROP COLUMN {legacy_col}")
+                except Exception:
+                    pass
+
         cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS sales_returns (
@@ -8709,13 +8716,7 @@ def add_purchase():
             else:
                 serial_values = []
 
-            warranty_start = item.get(
-                "warranty_start"
-            )
 
-            warranty_end = item.get(
-                "warranty_end"
-            )
 
             raw_loc_id = item.get("location_id")
             location_id = None
@@ -8779,8 +8780,6 @@ def add_purchase():
             if product_record.get("item_type") == "Service":
                 serial_number = None
                 serial_values = []
-                warranty_start = None
-                warranty_end = None
             else:
                 tracks_serial = str(product_record.get("track_serial") or "No") == "Yes"
                 if tracks_serial and quantity != int(quantity):
@@ -8832,15 +8831,13 @@ def add_purchase():
                     gst_amount,
                     discount,
                     line_total,
-                    serial_number,
-                    warranty_start,
-                    warranty_end
+                    serial_number
                 )
                 VALUES
                 (
                     %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s
+                    %s, %s, %s
                 )
                 """,
                 (
@@ -8856,9 +8853,7 @@ def add_purchase():
                     gst_amount,
                     item_discount,
                     line_total,
-                    serial_number,
-                    warranty_start,
-                    warranty_end
+                    serial_number
                 )
             )
 
@@ -8910,8 +8905,6 @@ def add_purchase():
                         purchase_date,
                         supplier_name,
                         location_id,
-                        warranty_start,
-                        warranty_end,
                         status
                     )
                     SELECT
@@ -8920,8 +8913,6 @@ def add_purchase():
                         %s,
                         %s,
                         supplier_name,
-                        %s,
-                        %s,
                         %s,
                         'In Stock'
                     FROM suppliers
@@ -8933,8 +8924,6 @@ def add_purchase():
                         purchase_id,
                         purchase_date,
                         location_id,
-                        warranty_start,
-                        warranty_end,
                         supplier_id
                     )
                 )
@@ -9123,8 +9112,6 @@ def get_purchase_details(purchase_id):
                 pii.gst_amount,
                 pii.line_total,
                 pii.serial_number,
-                pii.warranty_start,
-                pii.warranty_end,
                 p.product_name,
                 p.brand,
                 p.item_type,
@@ -9168,9 +9155,7 @@ def get_purchase_details(purchase_id):
             item_serials = serial_map.get(product_id, [])
             if not item_serials and item.get("serial_number"):
                 item_serials = [{
-                    "serial_number": item.get("serial_number"),
-                    "warranty_start": normalize_date_string(item.get("warranty_start")),
-                    "warranty_end": normalize_date_string(item.get("warranty_end"))
+                    "serial_number": item.get("serial_number")
                 }]
 
             normalized_items.append({
@@ -9314,8 +9299,6 @@ def update_purchase(purchase_id):
             gst_amount = float(item.get("gst_amount", 0) or 0)
             item_discount = float(item.get("discount", 0) or 0)
             line_total = float(item.get("line_total", 0) or 0)
-            warranty_start = item.get("warranty_start")
-            warranty_end = item.get("warranty_end")
 
             raw_loc_id = item.get("location_id")
             location_id = None
@@ -9370,8 +9353,6 @@ def update_purchase(purchase_id):
             if item_type == "Service":
                 serial_values = []
                 serial_number = None
-                warranty_start = None
-                warranty_end = None
             else:
                 tracks_serial = str(product_record.get("track_serial") or "No") == "Yes"
                 if tracks_serial and quantity != int(quantity):
@@ -9395,9 +9376,7 @@ def update_purchase(purchase_id):
                     new_serials_list.append({
                         "product_id": product_id,
                         "serial_number": s_val,
-                        "location_id": location_id,
-                        "warranty_start": warranty_start,
-                        "warranty_end": warranty_end
+                        "location_id": location_id
                     })
 
                 if serial_values:
@@ -9416,8 +9395,6 @@ def update_purchase(purchase_id):
                 "discount": item_discount,
                 "line_total": line_total,
                 "serial_number": serial_number,
-                "warranty_start": warranty_start,
-                "warranty_end": warranty_end,
                 "item_type": item_type
             })
 
@@ -9466,14 +9443,14 @@ def update_purchase(purchase_id):
                 (
                     purchase_invoice_id, product_id, location_id, quantity, unit,
                     base_quantity, conversion_factor, rate, gst_rate, gst_amount,
-                    discount, line_total, serial_number, warranty_start, warranty_end
+                    discount, line_total, serial_number
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     purchase_id, new_item["product_id"], new_item["location_id"], new_item["quantity"], new_item["unit"],
                     new_item["base_quantity"], new_item["conversion_factor"], new_item["rate"], new_item["gst_rate"], new_item["gst_amount"],
-                    new_item["discount"], new_item["line_total"], new_item["serial_number"], new_item["warranty_start"], new_item["warranty_end"]
+                    new_item["discount"], new_item["line_total"], new_item["serial_number"]
                 )
             )
 
@@ -9488,19 +9465,19 @@ def update_purchase(purchase_id):
                 g.cursor.execute(
                     """
                     UPDATE product_serials
-                    SET supplier_name = %s, purchase_date = %s, location_id = %s, warranty_start = %s, warranty_end = %s
+                    SET supplier_name = %s, purchase_date = %s, location_id = %s
                     WHERE purchase_invoice_id = %s AND serial_number = %s
                     """,
-                    (supplier_name, purchase_date, s_obj["location_id"], s_obj["warranty_start"], s_obj["warranty_end"], purchase_id, s_obj["serial_number"])
+                    (supplier_name, purchase_date, s_obj["location_id"], purchase_id, s_obj["serial_number"])
                 )
             else:
                 g.cursor.execute(
                     """
                     INSERT INTO product_serials
-                    (product_id, serial_number, purchase_invoice_id, purchase_date, supplier_name, location_id, warranty_start, warranty_end, status)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'In Stock')
+                    (product_id, serial_number, purchase_invoice_id, purchase_date, supplier_name, location_id, status)
+                    VALUES (%s, %s, %s, %s, %s, %s, 'In Stock')
                     """,
-                    (s_obj["product_id"], s_obj["serial_number"], purchase_id, purchase_date, supplier_name, s_obj["location_id"], s_obj["warranty_start"], s_obj["warranty_end"])
+                    (s_obj["product_id"], s_obj["serial_number"], purchase_id, purchase_date, supplier_name, s_obj["location_id"])
                 )
 
         # 5. Update purchase invoice record

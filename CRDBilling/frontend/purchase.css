@@ -164,44 +164,36 @@ body {
 
 .table-container {
     width: 100%;
-    min-height: 380px;
-    padding-bottom: 16px;
+    padding-bottom: 6px;
     overflow-x: auto;
 }
 
-table {
+.table-container table {
     width: 100%;
-
-    min-width: 1250px;
-
+    min-width: 920px;
     border-collapse: collapse;
 }
 
-thead {
+.table-container thead {
     background: #17202a;
-
     color: white;
 }
 
-th {
-    padding: 13px 10px;
-
+.table-container th {
+    padding: 10px 6px;
     text-align: left;
-
-    font-size: 13px;
-
+    font-size: 12.5px;
     white-space: nowrap;
 }
 
-td {
-    padding: 10px;
-
+.table-container td {
+    padding: 8px 5px;
     border-bottom: 1px solid #eee;
-
-    font-size: 13px;
+    font-size: 12.5px;
+    vertical-align: middle;
 }
 
-tbody tr:hover {
+.table-container tbody tr:hover {
     background: #fff8f3;
 }
 
@@ -210,18 +202,15 @@ tbody tr:hover {
 
 td input,
 td select {
-
     width: 100%;
-
-    min-width: 100px;
-
-    padding: 8px;
-
+    min-width: 0;
+    padding: 6px 5px;
     border: 1px solid #d5d8dc;
-
     border-radius: 5px;
-
+    font-size: 12.5px;
     outline: none;
+    background: white;
+    box-sizing: border-box;
 }
 
 td input:focus,
@@ -229,11 +218,49 @@ td select:focus {
     border-color: #ff6600;
 }
 
+.location-select {
+    width: 100%;
+    min-width: 105px;
+    max-width: 130px;
+}
+
+.qty-input {
+    width: 56px !important;
+    min-width: 50px !important;
+    text-align: center;
+    padding: 6px 4px !important;
+}
+
+.unit-select {
+    width: 68px !important;
+    min-width: 64px !important;
+    padding: 6px 4px !important;
+}
+
+.rate-input {
+    width: 84px !important;
+    min-width: 76px !important;
+    text-align: right;
+}
+
+.gst-input {
+    width: 56px !important;
+    min-width: 50px !important;
+    text-align: center;
+    padding: 6px 4px !important;
+}
+
+.gst-amount,
+.line-total {
+    white-space: nowrap;
+    display: inline-block;
+}
 
 /* Serial Number */
 
 .serial-input {
-    min-width: 150px;
+    min-width: 95px;
+    max-width: 125px;
 }
 
 
@@ -256,20 +283,47 @@ td select:focus {
 
 .remove-item {
     background: #e74c3c;
-
     color: white;
-
     border: none;
-
-    padding: 7px 10px;
-
+    padding: 6px 8px;
+    font-size: 12px;
     border-radius: 5px;
-
     cursor: pointer;
+    white-space: nowrap;
 }
 
 .remove-item:hover {
     background: #c0392b;
+}
+
+.table-bottom-add {
+    display: flex;
+    justify-content: flex-start;
+    margin-top: 10px;
+}
+
+.bottom-add-product-btn {
+    background: #fff7ed;
+    color: #c2410c;
+    border: 1.5px solid #ff6600;
+    padding: 6px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.bottom-add-product-btn:hover {
+    background: #ff6600;
+    color: #ffffff;
+}
+
+.bottom-add-product-btn:focus {
+    outline: none;
+    background: #ff6600;
+    color: #ffffff;
+    box-shadow: 0 0 0 3px rgba(255, 102, 0, 0.28);
 }
 
 
@@ -413,8 +467,8 @@ td select:focus {
    ========================================== */
 .product-col {
     position: relative;
-    min-width: 280px;
-    max-width: 400px;
+    min-width: 205px;
+    max-width: 270px;
 }
 
 tr.active-search-row {
@@ -668,12 +722,12 @@ tr.active-search-row {
 }
 
 .product-change-search-btn {
-    padding: 6px 9px !important;
+    padding: 5px 7px !important;
     background: #fff7ed !important;
     color: #c2410c !important;
     border: 1.5px solid #fed7aa !important;
     border-radius: 5px !important;
-    font-size: 11.5px !important;
+    font-size: 11px !important;
     font-weight: 600 !important;
     cursor: pointer !important;
     white-space: nowrap !important;

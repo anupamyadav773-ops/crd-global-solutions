@@ -10,7 +10,7 @@
 
     <title>CRD Global Solutions - Sales Invoice</title>
 
-    <link rel="stylesheet" href="sales-invoice.css?v=2.6">
+    <link rel="stylesheet" href="sales-invoice.css?v=2.7">
     <link rel="stylesheet" href="invoice-templates.css?v=2.2">
 
     <style>
@@ -349,41 +349,41 @@
 
                     <tr>
 
-                        <th style="min-width: 250px;">
+                        <th style="min-width: 210px;">
                             Product
                         </th>
 
                         <th class="serial-col">Serial Number</th>
 
-                        <th>
+                        <th style="width: 60px; text-align: center;">
                             Qty
                         </th>
 
-                        <th style="min-width: 90px;">
+                        <th style="width: 72px;">
                             Unit
                         </th>
 
-                        <th>
+                        <th style="width: 86px;">
                             Rate
                         </th>
 
-                        <th>
+                        <th style="width: 66px; text-align: center;">
                             GST %
                         </th>
 
-                        <th>
+                        <th style="width: 78px; text-align: right;">
                             GST Amount
                         </th>
 
-                        <th>
+                        <th style="width: 88px; text-align: right;">
                             Total
                         </th>
 
-                        <th style="min-width: 75px; text-align: center;">
+                        <th style="width: 68px; text-align: center;">
                             Warranty (Mo)
                         </th>
 
-                        <th>
+                        <th style="width: 70px; text-align: center;">
                             Action
                         </th>
 
@@ -398,6 +398,16 @@
 
             </table>
 
+        </div>
+
+        <div class="table-bottom-add">
+            <button
+                type="button"
+                id="addItemBottomButton"
+                class="bottom-add-product-btn"
+            >
+                + Add Product
+            </button>
         </div>
 
     </div>
@@ -727,7 +737,7 @@
 <script src="config.js?v=2.6"></script>
 <script src="auth.js?v=2.6"></script>
 <script src="invoice-templates.js?v=2.3"></script>
-<script src="sales-invoice.js?v=2.8"></script>
+<script src="sales-invoice.js?v=2.9"></script>
 
 </body>
 

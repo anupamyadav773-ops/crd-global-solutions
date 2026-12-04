@@ -171,15 +171,13 @@ body {
 .table-container {
     width: 100%;
     overflow-x: auto;
-    overflow-y: visible;
-    min-height: 420px;
-    padding-bottom: 150px;
+    padding-bottom: 6px;
 }
 
 .table-container table {
     width: 100%;
 
-    min-width: 1100px;
+    min-width: 920px;
 
     border-collapse: collapse;
 }
@@ -191,21 +189,21 @@ body {
 }
 
 .table-container th {
-    padding: 13px 10px;
+    padding: 10px 6px;
 
     text-align: left;
 
-    font-size: 13px;
+    font-size: 12.5px;
 
     white-space: nowrap;
 }
 
 .table-container td {
-    padding: 10px;
+    padding: 8px 5px;
 
     border-bottom: 1px solid #eee;
 
-    font-size: 13px;
+    font-size: 12.5px;
 
     vertical-align: middle;
 }
@@ -219,20 +217,15 @@ body {
 
 td input,
 td select {
-
     width: 100%;
-
-    min-width: 90px;
-
-    padding: 8px;
-
+    min-width: 0;
+    padding: 6px 5px;
     border: 1px solid #d5d8dc;
-
     border-radius: 5px;
-
+    font-size: 12.5px;
     outline: none;
-
     background: white;
+    box-sizing: border-box;
 }
 
 td input:focus,
@@ -241,12 +234,44 @@ td select:focus {
     border-color: #ff6600;
 }
 
+.qty-input {
+    width: 56px !important;
+    min-width: 50px !important;
+    text-align: center;
+    padding: 6px 4px !important;
+}
+
+.unit-select {
+    width: 68px !important;
+    min-width: 64px !important;
+    padding: 6px 4px !important;
+}
+
+.rate-input {
+    width: 84px !important;
+    min-width: 76px !important;
+    text-align: right;
+}
+
+.gst-input {
+    width: 64px !important;
+    min-width: 56px !important;
+    text-align: center;
+    padding: 6px 4px !important;
+}
+
+.gst-amount,
+.line-total {
+    white-space: nowrap;
+    display: inline-block;
+}
+
 
 /* SERIAL NUMBER */
 
 .serial-select {
-
-    min-width: 170px;
+    min-width: 115px;
+    max-width: 145px;
 }
 
 .serial-select:disabled {
@@ -269,7 +294,9 @@ td select:focus {
 
     border: none;
 
-    padding: 7px 10px;
+    padding: 6px 8px;
+
+    font-size: 12px;
 
     border-radius: 5px;
 
@@ -280,6 +307,36 @@ td select:focus {
 
 .remove-item:hover {
     background: #c0392b;
+}
+
+.table-bottom-add {
+    display: flex;
+    justify-content: flex-start;
+    margin-top: 10px;
+}
+
+.bottom-add-product-btn {
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1.5px solid #2e86de;
+    padding: 6px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.bottom-add-product-btn:hover {
+    background: #2e86de;
+    color: #ffffff;
+}
+
+.bottom-add-product-btn:focus {
+    outline: none;
+    background: #2e86de;
+    color: #ffffff;
+    box-shadow: 0 0 0 3px rgba(46, 134, 222, 0.28);
 }
 
 
@@ -781,8 +838,8 @@ td select:focus {
    ========================================== */
 .product-col {
     position: relative;
-    min-width: 280px;
-    max-width: 400px;
+    min-width: 210px;
+    max-width: 280px;
 }
 
 tr.active-search-row {
@@ -869,19 +926,17 @@ tr.active-search-row {
 
 /* LIVE FLOATING SEARCH RESULTS DROPDOWN */
 .product-live-results {
-    position: absolute;
-    top: calc(100% + 4px);
-    left: 0;
-    width: 100%;
-    min-width: 320px;
-    max-width: 440px;
-    max-height: 250px;
+    position: fixed;
+    width: 420px;
+    min-width: 340px;
+    max-width: min(500px, calc(100vw - 24px));
+    max-height: 300px;
     overflow-y: auto;
     background: #ffffff;
     border: 1.5px solid #2e86de;
-    border-radius: 6px;
-    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.18);
-    z-index: 10000;
+    border-radius: 8px;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
+    z-index: 10050;
     display: none;
 }
 
@@ -1033,12 +1088,12 @@ tr.active-search-row {
 }
 
 .product-change-search-btn {
-    padding: 6px 9px !important;
+    padding: 5px 7px !important;
     background: #f1f5f9 !important;
     color: #2563eb !important;
     border: 1.5px solid #bfdbfe !important;
     border-radius: 5px !important;
-    font-size: 11.5px !important;
+    font-size: 11px !important;
     font-weight: 600 !important;
     cursor: pointer !important;
     white-space: nowrap !important;

@@ -917,6 +917,36 @@ function setupProductSearch(row) {
 
     if (!searchInput || !productSelect || !liveResults) return;
 
+    function positionLiveResults() {
+        const anchor = searchInput.closest(".product-search-input-wrap") || searchInput;
+        const rect = anchor.getBoundingClientRect();
+        const viewportH = window.innerHeight || document.documentElement.clientHeight;
+        const viewportW = window.innerWidth || document.documentElement.clientWidth;
+        const targetWidth = Math.min(Math.max(rect.width + 60, 380), 500, viewportW - 24);
+        let left = rect.left;
+        if (left + targetWidth > viewportW - 12) {
+            left = Math.max(12, viewportW - targetWidth - 12);
+        }
+
+        const spaceBelow = viewportH - rect.bottom - 12;
+        const spaceAbove = rect.top - 12;
+
+        liveResults.style.width = `${targetWidth}px`;
+        liveResults.style.left = `${left}px`;
+
+        if (spaceBelow < 180 && spaceAbove > spaceBelow) {
+            const maxH = Math.min(300, Math.max(150, spaceAbove));
+            liveResults.style.maxHeight = `${maxH}px`;
+            liveResults.style.top = "auto";
+            liveResults.style.bottom = `${viewportH - rect.top + 4}px`;
+        } else {
+            const maxH = Math.min(300, Math.max(180, spaceBelow));
+            liveResults.style.maxHeight = `${maxH}px`;
+            liveResults.style.bottom = "auto";
+            liveResults.style.top = `${rect.bottom + 4}px`;
+        }
+    }
+
     function renderLiveResults(query = "") {
         // Close other rows' results
         document.querySelectorAll(".product-live-results").forEach(el => {
@@ -968,6 +998,7 @@ function setupProductSearch(row) {
                 });
             }
             liveResults.style.display = "block";
+            positionLiveResults();
             row.classList.add("active-search-row");
             return;
         }
@@ -1001,9 +1032,19 @@ function setupProductSearch(row) {
             });
         });
 
+        positionLiveResults();
         liveResults.style.display = "block";
         row.classList.add("active-search-row");
     }
+
+    const repositionIfOpen = (e) => {
+        if (e && e.target === liveResults) return;
+        if (liveResults.style.display === "block") {
+            positionLiveResults();
+        }
+    };
+    window.addEventListener("resize", repositionIfOpen);
+    window.addEventListener("scroll", repositionIfOpen, true);
 
     searchInput.addEventListener("input", () => {
         renderLiveResults(searchInput.value);
@@ -1109,7 +1150,9 @@ window.addEventListener("focus", async () => {
 // ADD PRODUCT ROW
 // ==========================================
 
-async function addProductRow() {
+async function addProductRow(options = {}) {
+
+    const focusSearch = Boolean(options && options.focusSearch === true);
 
     const products =
         await loadProducts();
@@ -1205,7 +1248,7 @@ async function addProductRow() {
 
         <td>
 
-            <select class="unit-select" style="min-width: 85px; padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 4px; font-size: 0.9rem;">
+            <select class="unit-select">
                 <option value="">-</option>
             </select>
 
@@ -1495,6 +1538,14 @@ async function addProductRow() {
     renderSerialInputs();
     calculateRow(row);
 
+    if (focusSearch) {
+        const searchInput = row.querySelector(".product-search-input");
+        if (searchInput) {
+            searchInput.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            searchInput.focus();
+        }
+    }
+
 }
 
 
@@ -1713,8 +1764,16 @@ discountInput.addEventListener(
 
 addItemButton.addEventListener(
     "click",
-    addProductRow
+    () => addProductRow({ focusSearch: true })
 );
+
+const addItemBottomButton = document.getElementById("addItemBottomButton");
+if (addItemBottomButton) {
+    addItemBottomButton.addEventListener(
+        "click",
+        () => addProductRow({ focusSearch: true })
+    );
+}
 
 if (customerSelect) {
     customerSelect.addEventListener("change", function() {

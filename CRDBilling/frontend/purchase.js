@@ -522,9 +522,10 @@ function setupProductSearch(row) {
 // ADD PRODUCT ROW
 // ==========================================
 
-async function addProductRow(initialData = null) {
+async function addProductRow(initialData = null, options = {}) {
 
     const itemData = (initialData && typeof initialData === "object" && initialData.product_id) ? initialData : null;
+    const focusSearch = Boolean(options && options.focusSearch);
 
     const products =
         await loadProducts();
@@ -610,7 +611,7 @@ async function addProductRow(initialData = null) {
 
         <td>
 
-            <select class="location-select" style="min-width: 130px;">
+            <select class="location-select">
 
                 ${locationOptions}
 
@@ -641,7 +642,7 @@ async function addProductRow(initialData = null) {
 
         <td>
 
-            <select class="unit-select" style="min-width: 85px; padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 4px; font-size: 0.9rem;">
+            <select class="unit-select">
                 <option value="">-</option>
             </select>
 
@@ -963,6 +964,14 @@ async function addProductRow(initialData = null) {
     setupProductSearch(row);
     calculateRow(row);
 
+    if (focusSearch && !itemData) {
+        const searchInput = row.querySelector(".product-search-input");
+        if (searchInput) {
+            searchInput.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            searchInput.focus();
+        }
+    }
+
 }
 
 
@@ -1142,8 +1151,16 @@ discountInput.addEventListener(
 
 addItemButton.addEventListener(
     "click",
-    addProductRow
+    () => addProductRow(null, { focusSearch: true })
 );
+
+const addItemBottomButton = document.getElementById("addItemBottomButton");
+if (addItemBottomButton) {
+    addItemBottomButton.addEventListener(
+        "click",
+        () => addProductRow(null, { focusSearch: true })
+    );
+}
 
 
 // ==========================================

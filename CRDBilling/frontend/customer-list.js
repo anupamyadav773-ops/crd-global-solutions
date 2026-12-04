@@ -6,6 +6,7 @@ let currentFilteredCustomers = [];
 let currentLedgerCustomerId = null;
 let currentLedgerData = null;
 let customerSearchTimer = null;
+let customerFetchSeq = 0;
 
 const customerPager = typeof createPagination === "function" ? createPagination({
     pageSizeSelectId: "pageSizeSelect",
@@ -17,9 +18,9 @@ const customerPager = typeof createPagination === "function" ? createPagination(
     }
 }) : null;
 
-function renderCustomerRows(total) {
+function renderCustomerRows(total, activePage = null) {
     displayCustomers(currentFilteredCustomers);
-    if (customerPager) customerPager.render(total);
+    if (customerPager) customerPager.render(total, activePage);
 }
 
 // ==========================================
@@ -27,29 +28,65 @@ function renderCustomerRows(total) {
 // ==========================================
 
 async function loadCustomers(page, pageSize) {
-    try {
-        const currentPage = page || (customerPager ? customerPager.getCurrentPage() : 1);
-        const size = pageSize || (customerPager ? customerPager.getPageSize() : 10);
-        const params = new URLSearchParams({ page: currentPage, page_size: size });
-        const search = searchInput.value.trim();
-        if (search) params.set("search", search);
-        const response = await fetch(API_BASE_URL + "/customers?" + params.toString());
-        const result = await response.json();
+    const reqSeq = ++customerFetchSeq;
+    const currentPage = page || (customerPager ? customerPager.getCurrentPage() : 1);
+    const size = pageSize || (customerPager ? customerPager.getPageSize() : 10);
 
-        if (result.success) {
+    if (tableBody) {
+        tableBody.innerHTML = `
+            <tr>
+                <td colspan="9" class="empty-message">Loading customers (Page ${currentPage})...</td>
+            </tr>
+        `;
+    }
+
+    try {
+        const params = new URLSearchParams({ page: currentPage, page_size: size });
+        const search = searchInput ? searchInput.value.trim() : "";
+        if (search) params.set("search", search);
+        const response = await fetch(API_BASE_URL + "/customers?" + params.toString(), {
+            cache: "no-store"
+        });
+        if (reqSeq !== customerFetchSeq) return;
+
+        const rawText = await response.text();
+        let result = null;
+        try {
+            result = rawText ? JSON.parse(rawText) : null;
+        } catch (parseErr) {
+            result = null;
+        }
+
+        if (response.ok && result && result.success) {
             allCustomers = result.customers || [];
             currentFilteredCustomers = allCustomers;
-            renderCustomerRows(result.total || 0);
+            const resolvedPage = result.page || currentPage;
+            renderCustomerRows(result.total != null ? result.total : allCustomers.length, resolvedPage);
         } else {
-            allCustomers = [];
-            currentFilteredCustomers = [];
-            renderCustomerRows(0);
-            showMessage(result.message || "Failed to load customers.");
+            const errMsg = (result && result.message)
+                ? result.message
+                : `Failed to load customers (HTTP ${response.status}).`;
+            showLoadRetryMessage(errMsg, currentPage, size);
         }
     } catch (error) {
+        if (reqSeq !== customerFetchSeq) return;
         console.error("Customer Load Error:", error);
-        showMessage("Backend Server से connection नहीं हो पाया");
+        showLoadRetryMessage("Backend Server से connection नहीं हो पाया", currentPage, size);
     }
+}
+
+function showLoadRetryMessage(message, page, size) {
+    if (!tableBody) return;
+    tableBody.innerHTML = `
+        <tr>
+            <td colspan="9" class="empty-message">
+                <div>${escapeHtml(message)}</div>
+                <button type="button" onclick="loadCustomers(${Number(page) || 1}, ${Number(size) || 10})" style="margin-top:10px; padding:6px 14px; background:#ff6600; color:#fff; border:none; border-radius:6px; font-weight:600; cursor:pointer;">
+                    🔄 Retry / पुनः लोड करें
+                </button>
+            </td>
+        </tr>
+    `;
 }
 
 
@@ -195,6 +232,7 @@ async function deleteCustomer(id) {
 
 window.toggleCustomerStatus = toggleCustomerStatus;
 window.deleteCustomer = deleteCustomer;
+window.loadCustomers = loadCustomers;
 
 
 // ==========================================

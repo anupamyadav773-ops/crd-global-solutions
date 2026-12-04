@@ -8,7 +8,7 @@
     const ALL_SYSTEM_PERMISSIONS = [
         "dashboard", "sales", "customers", "products", "purchases",
         "suppliers", "expenses", "services", "employees", "attendance",
-        "technician_portal", "device_security", "reports", "users", "settings", "solar"
+        "technician_portal", "device_security", "reports", "scrap", "users", "settings", "solar"
     ];
 
     function clearAuthentication() {
@@ -51,13 +51,13 @@
         if (getUserRole().toLowerCase() === "technician") return [];
         if (isAdmin()) return ALL_SYSTEM_PERMISSIONS;
 
-        if (Array.isArray(user.permissions) && user.permissions.length > 0) {
+        if (Array.isArray(user.permissions)) {
             return user.permissions.map(p => String(p).toLowerCase().trim());
         }
 
         const role = getUserRole().toLowerCase();
         if (role === "manager") {
-            return ["dashboard", "sales", "customers", "products", "purchases", "suppliers", "expenses", "services", "reports", "solar"];
+            return ["dashboard", "sales", "customers", "products", "purchases", "suppliers", "expenses", "services", "reports", "scrap", "solar"];
         }
         return ["dashboard", "sales", "customers", "products", "services", "solar"];
     }
@@ -155,28 +155,53 @@
         "purchase-list.html": "purchases",
         "supplier.html": "suppliers",
         "expense-list.html": "expenses",
+        "expense.html": "expenses",
         "sales-list.html": "sales",
         "sales-invoice.html": "sales",
+        "quotation-list.html": "sales",
         "customer-list.html": "customers",
         "customer.html": "customers",
         "solar-tracker.html": "solar",
+        "scrap.html": "scrap",
         "product-list.html": "products",
         "product.html": "products",
+        "service-list.html": "services",
+        "service-entry.html": "services",
+        "service-edit.html": "services",
+        "service-history.html": "services",
+        "field-service-list.html": "services",
+        "field-service-entry.html": "services",
+        "employees.html": "employees",
+        "technician-schedule.html": "employees",
+        "technician-live-map.html": "employees",
+        "technician-activity-log.html": "employees",
+        "technician-performance.html": "employees",
+        "technician-tools.html": "employees",
+        "technician-inventory.html": "employees",
         "attendance.html": "attendance",
         "employee-attendance-reports.html": "attendance",
-        "technician-performance.html": "services",
-        "technician-gps-history.html": "attendance"
+        "technician-gps-history.html": "attendance",
+        "device-management.html": "device_security"
     };
 
-    for (const [page, reqPerm] of Object.entries(pagePermissionMap)) {
-        if (currentPath.endsWith("/" + page) || currentPath.endsWith(page)) {
-            if (!hasPermission(reqPerm)) {
-                alert(`Access Denied: Your role (${getUserRole()}) does not have permission to access this page.`);
-                window.location.replace("dashboard.html");
-                return;
+    function enforceCurrentPageAccess(silentRedirect = false) {
+        for (const [page, reqPerm] of Object.entries(pagePermissionMap)) {
+            if (currentPath.endsWith("/" + page) || currentPath.endsWith(page)) {
+                if (!hasPermission(reqPerm)) {
+                    if (!silentRedirect) {
+                        alert(`Access Denied: Your role (${getUserRole()}) does not have permission to access this page.`);
+                    }
+                    window.location.replace("dashboard.html");
+                    return false;
+                }
+                break;
             }
-            break;
         }
+        return true;
+    }
+
+    if (!enforceCurrentPageAccess(false)) {
+        return;
     }
 
     // Dynamic UI Elements Guard
@@ -197,6 +222,8 @@
             const perm = el.getAttribute("data-permission");
             if (!hasPermission(perm)) {
                 el.style.display = "none";
+            } else {
+                el.style.display = "";
             }
         });
 
@@ -205,15 +232,18 @@
             sales: [
                 'a[href*="sales-list.html"]',
                 'a[href*="sales-invoice.html"]',
+                'a[href*="quotation-list.html"]',
                 'button[onclick*="sales-invoice.html"]'
             ],
             customers: [
                 'a[href*="customer-list.html"]',
-                'a[href*="customer.html"]'
+                'a[href*="customer.html"]',
+                'button[onclick*="customer.html"]'
             ],
             products: [
                 'a[href*="product-list.html"]',
-                'a[href*="product.html"]'
+                'a[href*="product.html"]',
+                'button[onclick*="product.html"]'
             ],
             purchases: [
                 'a[href*="purchase-list.html"]',
@@ -224,10 +254,43 @@
                 'a[href*="supplier.html"]'
             ],
             expenses: [
-                'a[href*="expense-list.html"]'
+                'a[href*="expense-list.html"]',
+                'a[href*="expense.html"]'
+            ],
+            services: [
+                '.service-menu-dropdown',
+                'a[href*="service-list.html"]',
+                'a[href*="service-entry.html"]',
+                'a[href*="field-service-list.html"]',
+                'a[href*="field-service-entry.html"]',
+                'button[onclick*="service-entry.html"]'
+            ],
+            employees: [
+                'a[href*="employees.html"]',
+                'a[href*="technician-schedule.html"]',
+                'a[href*="technician-live-map.html"]',
+                'a[href*="technician-activity-log.html"]',
+                'a[href*="technician-performance.html"]',
+                'a[href*="technician-tools.html"]',
+                'a[href*="technician-inventory.html"]',
+                '.field-tech-menu-dropdown a[href*="field-service-list.html"]'
+            ],
+            attendance: [
+                'a[href*="attendance.html"]',
+                'a[href*="employee-attendance-reports.html"]',
+                'a[href*="technician-gps-history.html"]'
+            ],
+            device_security: [
+                'a[href*="device-management.html"]'
             ],
             reports: [
                 'a[href*="reports.html"]'
+            ],
+            scrap: [
+                'a[href*="scrap.html"]'
+            ],
+            solar: [
+                'a[href*="solar-tracker.html"]'
             ],
             users: [
                 'a[href*="user-list.html"]',
@@ -239,14 +302,22 @@
         };
 
         Object.entries(permissionElementMap).forEach(([permKey, selectors]) => {
-            if (!hasPermission(permKey)) {
-                document.querySelectorAll(selectors.join(", ")).forEach(el => {
-                    el.style.display = "none";
-                });
+            const allowed = hasPermission(permKey);
+            document.querySelectorAll(selectors.join(", ")).forEach(el => {
+                el.style.display = allowed ? "" : "none";
+            });
+        });
+
+        // 4. Hide any sidebar dropdown whose visible links are all hidden
+        document.querySelectorAll(".menu-dropdown").forEach(dropdown => {
+            const contentLinks = Array.from(dropdown.querySelectorAll(".menu-dropdown-content a[href]"));
+            if (contentLinks.length > 0) {
+                const anyVisible = contentLinks.some(link => link.style.display !== "none");
+                dropdown.style.display = anyVisible ? "" : "none";
             }
         });
 
-        // 4. Role-based fallback selectors
+        // 5. Role-based fallback selectors
         if (!admin) {
             document.querySelectorAll('[data-role="admin"], [data-admin-only]').forEach(el => {
                 el.style.display = "none";
@@ -462,5 +533,32 @@
             // Background sync error, non-blocking
         }
     }
+    async function syncLiveUserPermissions() {
+        try {
+            const base = window.API_BASE_URL || _backendBase;
+            const response = await originalFetch(base + "/auth/me", {
+                headers: { "Authorization": `Bearer ${token}` },
+                cache: "no-store"
+            });
+            if (response.ok) {
+                const data = await response.json();
+                if (data && data.success && data.user) {
+                    const current = getCurrentUser() || {};
+                    const updated = {
+                        ...current,
+                        ...data.user
+                    };
+                    localStorage.setItem(USER_KEY, JSON.stringify(updated));
+                    if (enforceCurrentPageAccess(true)) {
+                        applyRoleBasedUI();
+                    }
+                }
+            }
+        } catch (e) {
+            // Non-blocking background permission refresh
+        }
+    }
+
     syncCompanySettings();
+    syncLiveUserPermissions();
 })();

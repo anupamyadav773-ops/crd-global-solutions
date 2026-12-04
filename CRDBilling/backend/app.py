@@ -833,6 +833,48 @@ def require_authenticated_api_request():
 
     g.current_user = user
     g.user_id = user["id"]
+
+    # Enforce dynamic module permissions from user_roles for Technician/Attendance/Device APIs (non-Admin)
+    if user_role != "admin" and user_role != "technician":
+        req_path = request.path
+        role_perms = {str(p).strip().lower() for p in (get_role_permissions(user.get("role")) or [])}
+        required_any = None
+
+        if req_path.startswith("/api/devices"):
+            required_any = {"device_security"}
+        elif (
+            req_path.startswith("/api/attendance")
+            or req_path.startswith("/api/admin/attendance-reports")
+            or req_path.startswith("/api/admin/technician-gps-history")
+            or req_path.startswith("/api/admin/geofence-settings")
+        ):
+            required_any = {"attendance"}
+        elif (
+            req_path == "/api/employees" and request.method == "GET"
+            or req_path.startswith("/api/technicians/availability")
+            or req_path.startswith("/technicians/availability")
+            or (req_path.startswith("/api/technicians/") and req_path.endswith("/next-available-slot"))
+        ):
+            required_any = {"employees", "services"}
+        elif (
+            req_path.startswith("/api/employees")
+            or req_path.startswith("/api/technicians/schedule")
+            or req_path.startswith("/technicians/schedule")
+            or req_path.startswith("/api/technicians/live-locations")
+            or req_path.startswith("/api/technicians/activity-logs")
+            or req_path.startswith("/api/admin/technician-performance")
+            or req_path.startswith("/api/admin/leave-requests")
+            or req_path.startswith("/api/tools")
+            or req_path.startswith("/api/technician-inventory")
+        ):
+            required_any = {"employees"}
+
+        if required_any and not (role_perms & required_any):
+            return jsonify({
+                "success": False,
+                "message": "आपके रोल को इस सेक्शन (Employees / Technicians / Attendance / Device Security) की अनुमति नहीं है।"
+            }), 403
+
     return None
 
 
@@ -1750,6 +1792,24 @@ def login():
             "success": False,
             "message": "Login में समस्या हुई"
         }), 500
+
+
+@app.route("/auth/me", methods=["GET"])
+def get_authenticated_user_profile():
+    user = getattr(g, "current_user", None)
+    if not user:
+        return jsonify({"success": False, "message": "Authentication required."}), 401
+    role_name = user.get("role") or "Staff"
+    return jsonify({
+        "success": True,
+        "user": {
+            "id": user["id"],
+            "username": user["username"],
+            "full_name": user.get("full_name") or user["username"],
+            "role": role_name,
+            "permissions": get_role_permissions(role_name)
+        }
+    })
 
 
 # ==========================================

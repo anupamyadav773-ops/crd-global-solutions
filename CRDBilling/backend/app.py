@@ -7930,6 +7930,7 @@ def delete_product_route(product_id):
             INNER JOIN sales_invoices si ON si.id = sii.invoice_id
             WHERE sii.product_id = %s
               AND si.document_type = 'Quotation'
+              AND COALESCE(si.payment_status, '') != 'Converted'
             GROUP BY si.id, si.invoice_number
             ORDER BY si.id DESC
             LIMIT 20
@@ -10246,14 +10247,19 @@ def add_sale():
         converted_from_quotation_id = data.get("converted_from_quotation_id")
         if converted_from_quotation_id and document_type == "Invoice":
             g.cursor.execute(
-                """
-                UPDATE sales_invoices
-                SET payment_status = 'Converted',
-                    notes = CONCAT(COALESCE(notes, ''), '\nConverted to Tax Invoice: ', %s)
-                WHERE id = %s AND document_type = 'Quotation'
-                """,
-                (invoice_number, converted_from_quotation_id)
+                "SELECT id FROM sales_invoices WHERE id = %s AND document_type = 'Quotation' LIMIT 1",
+                (converted_from_quotation_id,),
             )
+            conv_qtn = g.cursor.fetchone()
+            if conv_qtn:
+                g.cursor.execute(
+                    "DELETE FROM sales_invoice_items WHERE invoice_id = %s",
+                    (conv_qtn["id"],),
+                )
+                g.cursor.execute(
+                    "DELETE FROM sales_invoices WHERE id = %s AND document_type = 'Quotation'",
+                    (conv_qtn["id"],),
+                )
 
         # ----------------------------------
         # COMMIT
@@ -10351,7 +10357,7 @@ def get_sales_list():
 
         if document_type and document_type.lower() != "all":
             if document_type.lower() in ["quotation", "quote"]:
-                sql += " AND si.document_type = 'Quotation' "
+                sql += " AND si.document_type = 'Quotation' AND COALESCE(si.payment_status, '') != 'Converted' "
             else:
                 sql += " AND (si.document_type IS NULL OR si.document_type = 'Invoice' OR si.document_type != 'Quotation') "
         elif not document_type:

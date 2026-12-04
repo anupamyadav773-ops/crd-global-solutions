@@ -9386,14 +9386,47 @@ def delete_purchase(purchase_id):
             qty = float(row.get("base_qty") or 0)
             required_by_prod[pid] = required_by_prod.get(pid, 0) + qty
 
+        force_delete = str(request.args.get("force") or "").strip().lower() == "true"
+
         for pid, req_qty in required_by_prod.items():
             g.cursor.execute("SELECT product_name, stock FROM products WHERE id = %s", (pid,))
             prod = g.cursor.fetchone()
             curr_stock = float(prod.get("stock") or 0) if prod else 0
-            if curr_stock < req_qty:
+            if curr_stock < req_qty and not force_delete:
+                g.cursor.execute(
+                    "SELECT COALESCE(SUM(COALESCE(base_quantity, quantity)), 0) AS total_pur FROM purchase_invoice_items WHERE product_id = %s",
+                    (pid,)
+                )
+                total_pur = float((g.cursor.fetchone() or {}).get("total_pur") or 0)
+                g.cursor.execute(
+                    """
+                    SELECT COALESCE(SUM(COALESCE(sii.base_quantity, sii.quantity)), 0) AS total_sold
+                    FROM sales_invoice_items sii
+                    INNER JOIN sales_invoices si ON si.id = sii.invoice_id
+                    WHERE sii.product_id = %s
+                      AND (si.document_type IS NULL OR si.document_type != 'Quotation')
+                    """,
+                    (pid,)
+                )
+                total_sold = float((g.cursor.fetchone() or {}).get("total_sold") or 0)
+                g.cursor.execute(
+                    "SELECT COALESCE(SUM(quantity), 0) AS svc_used FROM service_job_parts WHERE product_id = %s",
+                    (pid,)
+                )
+                svc_used = float((g.cursor.fetchone() or {}).get("svc_used") or 0)
+                net_used = total_sold + svc_used
+
+                # Allow deleting automatically if remaining purchases still cover all sales/service usage
+                if (total_pur - req_qty) >= net_used:
+                    continue
+
                 return jsonify({
                     "success": False,
-                    "message": f"उत्पाद '{prod.get('product_name')}' का वर्तमान स्टॉक ({curr_stock}) इस Purchase की मात्रा ({req_qty}) से कम है (स्टॉक पहले ही बिक चुका है), इसलिए इसे हटाया नहीं जा सकता।"
+                    "can_force_delete": True,
+                    "message": (
+                        f"उत्पाद '{prod.get('product_name')}' का वर्तमान स्टॉक ({curr_stock}) इस Purchase की मात्रा ({req_qty}) से कम है "
+                        f"(कुल खरीद: {total_pur}, कुल बिक्री/उपयोग: {net_used})।"
+                    )
                 }), 400
 
         # 3. Deduct stock from products & location stock
@@ -10285,14 +10318,15 @@ def update_sale(invoice_id):
         old_items = g.cursor.fetchall()
 
         old_qty_by_product = {}
-        for row in old_items:
-            product_id = row.get("product_id")
-            if not product_id:
-                continue
-            item_type = (row.get("item_type") or "Product").strip()
-            if item_type == "Service":
-                continue
-            old_qty_by_product[product_id] = old_qty_by_product.get(product_id, 0) + float(row.get("base_quantity") or 0)
+        if existing_doc_type != "Quotation":
+            for row in old_items:
+                product_id = row.get("product_id")
+                if not product_id:
+                    continue
+                item_type = (row.get("item_type") or "Product").strip()
+                if item_type == "Service":
+                    continue
+                old_qty_by_product[product_id] = old_qty_by_product.get(product_id, 0) + float(row.get("base_quantity") or 0)
 
         new_qty_by_product = {}
         validated_new_items = []
@@ -10475,6 +10509,15 @@ def update_sale(invoice_id):
                         """,
                         (delta, product_id)
                     )
+                    g.cursor.execute(
+                        """
+                        UPDATE product_location_stock
+                        SET quantity = GREATEST(0, quantity - %s)
+                        WHERE product_id = %s
+                          AND location_id = (SELECT id FROM stock_locations WHERE is_default = 1 LIMIT 1)
+                        """,
+                        (delta, product_id)
+                    )
                 elif delta < 0:
                     g.cursor.execute(
                         """
@@ -10483,6 +10526,32 @@ def update_sale(invoice_id):
                         WHERE id = %s
                         """,
                         (abs(delta), product_id)
+                    )
+                    g.cursor.execute(
+                        """
+                        UPDATE product_location_stock
+                        SET quantity = quantity + %s
+                        WHERE product_id = %s
+                          AND location_id = (SELECT id FROM stock_locations WHERE is_default = 1 LIMIT 1)
+                        """,
+                        (abs(delta), product_id)
+                    )
+        elif existing_doc_type != "Quotation" and old_qty_by_product:
+            # Converting Invoice -> Quotation: restore previously deducted stock
+            for product_id, old_qty in old_qty_by_product.items():
+                if old_qty > 0:
+                    g.cursor.execute(
+                        "UPDATE products SET stock = stock + %s WHERE id = %s",
+                        (old_qty, product_id)
+                    )
+                    g.cursor.execute(
+                        """
+                        UPDATE product_location_stock
+                        SET quantity = quantity + %s
+                        WHERE product_id = %s
+                          AND location_id = (SELECT id FROM stock_locations WHERE is_default = 1 LIMIT 1)
+                        """,
+                        (old_qty, product_id)
                     )
 
         g.cursor.execute(

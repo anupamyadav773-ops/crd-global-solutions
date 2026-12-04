@@ -316,6 +316,22 @@ async function deletePurchase(purchaseId, purchaseNumber) {
         if (result.success) {
             alert(result.message || "Purchase Invoice सफलतापूर्वक हटा दिया गया।");
             loadPurchases();
+        } else if (result.can_force_delete) {
+            const forceConfirm = window.confirm(
+                `${result.message}\n\nक्या आप फिर भी इस Purchase Invoice #${purchaseNumber || purchaseId} को ज़बरदस्ती (Force Delete) हटाना चाहते हैं?`
+            );
+            if (forceConfirm) {
+                const forceRes = await fetch(`${API_BASE}/purchases/${purchaseId}?force=true`, {
+                    method: "DELETE"
+                });
+                const forceResult = await forceRes.json();
+                if (forceResult.success) {
+                    alert(forceResult.message || "Purchase Invoice सफलतापूर्वक हटा दिया गया।");
+                    loadPurchases();
+                } else {
+                    alert(forceResult.message || "Purchase Invoice हटाया नहीं जा सका।");
+                }
+            }
         } else {
             alert(result.message || "Purchase Invoice हटाया नहीं जा सका।");
         }

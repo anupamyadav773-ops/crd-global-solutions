@@ -265,24 +265,6 @@ function displayProducts(products) {
 
             <td class="col-action">
                 <div class="action-btn-group">
-                    ${String(product.status || "Active").toLowerCase() === "inactive" ? `
-                    <button
-                        class="action-btn activate-btn"
-                        onclick="toggleProductStatus(${product.id}, 'Inactive')"
-                        title="Activate Product (प्रोडक्ट को वापस Active करें)"
-                    >
-                        ✅ Activate
-                    </button>
-                    ` : `
-                    <button
-                        class="action-btn deactivate-btn"
-                        onclick="toggleProductStatus(${product.id}, 'Active')"
-                        title="Deactivate Product (Inactive करें)"
-                    >
-                        ⏸️ Inactive
-                    </button>
-                    `}
-
                     <button
                         class="action-btn edit-btn"
                         onclick="editProduct(${product.id})"

@@ -528,13 +528,31 @@ async function loadReport(type) {
 
     try {
         const response = await fetch(url);
-        console.log('SERVICE REPORT API STATUS:', response.status);
-        const result = await response.json();
-        console.log('SERVICE REPORT DATA:', result);
+        const rawText = await response.text();
+        let result = null;
+        try {
+            result = rawText ? JSON.parse(rawText) : null;
+        } catch (parseErr) {
+            result = null;
+        }
 
-        if (!result.success) {
-            selectors.reportMeta.textContent = result.message || 'Unable to load report';
-            selectors.tableBody.innerHTML = `<tr><td class="empty-state">${escapeHtml(result.message || 'Unable to load data')}</td></tr>`;
+        if (!response.ok || !result || !result.success) {
+            const errMsg = (result && result.message)
+                ? result.message
+                : `Server error (${response.status}) — कृपया पुनः प्रयास करें`;
+            selectors.reportMeta.textContent = errMsg;
+            selectors.tableBody.innerHTML = `
+                <tr>
+                    <td class="empty-state">
+                        ${escapeHtml(errMsg)}
+                        <div style="margin-top: 10px;">
+                            <button type="button" onclick="loadReport('${escapeHtml(type)}')" style="padding: 6px 14px; background: #ff6600; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer;">
+                                🔄 Retry / पुनः लोड करें
+                            </button>
+                        </div>
+                    </td>
+                </tr>
+            `;
             selectors.summaryCards.innerHTML = '';
             return;
         }
@@ -580,7 +598,18 @@ async function loadReport(type) {
     } catch (error) {
         console.error('Report load failed:', error);
         selectors.reportMeta.textContent = 'Failed to load report';
-        selectors.tableBody.innerHTML = '<tr><td class="empty-state">Unable to connect to the backend.</td></tr>';
+        selectors.tableBody.innerHTML = `
+            <tr>
+                <td class="empty-state">
+                    डेटा लोड नहीं हो सका (Unable to connect to the backend).
+                    <div style="margin-top: 10px;">
+                        <button type="button" onclick="loadReport('${escapeHtml(type)}')" style="padding: 6px 14px; background: #ff6600; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer;">
+                            🔄 Retry / पुनः लोड करें
+                        </button>
+                    </div>
+                </td>
+            </tr>
+        `;
     }
 }
 
@@ -692,8 +721,8 @@ function printReport() {
 async function init() {
     initValuationEventListeners();
     attachTabEvents();
-    await loadOptionLists();
     updateFilterVisibility();
+    loadOptionLists();
     loadReport('sales');
 
     selectors.applyBtn.addEventListener('click', () => loadReport(reportState.active));
@@ -809,10 +838,19 @@ async function loadValuationDashboard() {
 
     try {
         const response = await fetch(`${API_BASE}/reports/valuation?${params.toString()}`);
-        const result = await response.json();
+        const rawText = await response.text();
+        let result = null;
+        try {
+            result = rawText ? JSON.parse(rawText) : null;
+        } catch (e) {
+            result = null;
+        }
 
-        if (!response.ok || !result.success) {
-            alert('Valuation रिपोर्ट लोड करने में त्रुटि: ' + (result.message || 'Error'));
+        if (!response.ok || !result || !result.success) {
+            const tbody = document.getElementById('valTableBody');
+            if (tbody) {
+                tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:20px; color:#dc2626;">⚠️ ${(result && result.message) ? escapeHtml(result.message) : 'Valuation रिपोर्ट लोड नहीं हो सकी'} <button type="button" onclick="loadValuationDashboard()" style="margin-left:10px; padding:5px 12px; background:#ff6600; color:#fff; border:none; border-radius:5px; cursor:pointer;">🔄 Retry</button></td></tr>`;
+            }
             return;
         }
 
@@ -1289,3 +1327,5 @@ window.openValPassbookModal = openValPassbookModal;
 window.closeValPassbookModal = closeValPassbookModal;
 window.switchToTab = switchToTab;
 window.setValuationPeriod = setValuationPeriod;
+window.loadReport = loadReport;
+window.loadValuationDashboard = loadValuationDashboard;

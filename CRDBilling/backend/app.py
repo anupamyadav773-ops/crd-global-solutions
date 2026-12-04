@@ -121,67 +121,74 @@ _db_pool = None
 _db_pool_lock = threading.Lock()
 
 
+def _build_db_connect_kwargs(include_pool=False):
+    password = os.getenv("CRD_DB_PASSWORD")
+    if password is None:
+        raise RuntimeError(
+            "CRD_DB_PASSWORD is not configured. Copy backend/.env.example to backend/.env and set it."
+        )
+
+    port = int(os.getenv("CRD_DB_PORT", "3306"))
+    use_ssl = os.getenv("CRD_DB_USE_SSL", "false").lower() == "true"
+
+    conn_kwargs = {
+        "host": os.getenv("CRD_DB_HOST", "localhost"),
+        "port": port,
+        "user": os.getenv("CRD_DB_USER", "root"),
+        "password": password,
+        "database": os.getenv("CRD_DB_NAME", "crd_global_solutions"),
+        "autocommit": False,
+        "connect_timeout": int(os.getenv("CRD_DB_CONNECT_TIMEOUT", "15")),
+    }
+    if include_pool:
+        conn_kwargs["pool_name"] = "crd_pool"
+        conn_kwargs["pool_size"] = int(os.getenv("CRD_DB_POOL_SIZE", "10"))
+        conn_kwargs["pool_reset_session"] = True
+    if use_ssl:
+        conn_kwargs["ssl_disabled"] = False
+        conn_kwargs["ssl_verify_cert"] = os.getenv("CRD_DB_SSL_VERIFY", "false").lower() == "true"
+    return conn_kwargs
+
+
+def _open_fresh_db_connection():
+    conn_kwargs = _build_db_connect_kwargs(include_pool=False)
+    last_err = None
+    for attempt in range(3):
+        try:
+            return mysql.connector.connect(**conn_kwargs)
+        except Exception as err:
+            last_err = err
+            if attempt < 2:
+                time.sleep(0.35 * (attempt + 1))
+    raise last_err
+
+
 def get_db_pool():
     global _db_pool
     if _db_pool is None:
         with _db_pool_lock:
             if _db_pool is None:
-                password = os.getenv("CRD_DB_PASSWORD")
-                if password is None:
-                    raise RuntimeError(
-                        "CRD_DB_PASSWORD is not configured. Copy backend/.env.example to backend/.env and set it."
-                    )
-                port = int(os.getenv("CRD_DB_PORT", "3306"))
-                use_ssl = os.getenv("CRD_DB_USE_SSL", "false").lower() == "true"
-                pool_size = int(os.getenv("CRD_DB_POOL_SIZE", "10"))
-
-                conn_kwargs = {
-                    "pool_name": "crd_pool",
-                    "pool_size": pool_size,
-                    "pool_reset_session": True,
-                    "host": os.getenv("CRD_DB_HOST", "localhost"),
-                    "port": port,
-                    "user": os.getenv("CRD_DB_USER", "root"),
-                    "password": password,
-                    "database": os.getenv("CRD_DB_NAME", "crd_global_solutions"),
-                    "autocommit": False
-                }
-                if use_ssl:
-                    conn_kwargs["ssl_disabled"] = False
-                    conn_kwargs["ssl_verify_cert"] = os.getenv("CRD_DB_SSL_VERIFY", "false").lower() == "true"
-
-                _db_pool = pooling.MySQLConnectionPool(**conn_kwargs)
+                _db_pool = pooling.MySQLConnectionPool(**_build_db_connect_kwargs(include_pool=True))
     return _db_pool
 
 
 def get_db_connection():
     try:
         pool = get_db_pool()
-        return pool.get_connection()
-    except Exception as pool_err:
-        # Fallback to direct unpooled connection if pool is unavailable or exhausted
-        password = os.getenv("CRD_DB_PASSWORD")
-        if password is None:
-            raise RuntimeError(
-                "CRD_DB_PASSWORD is not configured. Copy backend/.env.example to backend/.env and set it."
-            )
-
-        port = int(os.getenv("CRD_DB_PORT", "3306"))
-        use_ssl = os.getenv("CRD_DB_USE_SSL", "false").lower() == "true"
-
-        conn_kwargs = {
-            "host": os.getenv("CRD_DB_HOST", "localhost"),
-            "port": port,
-            "user": os.getenv("CRD_DB_USER", "root"),
-            "password": password,
-            "database": os.getenv("CRD_DB_NAME", "crd_global_solutions"),
-            "autocommit": False
-        }
-        if use_ssl:
-            conn_kwargs["ssl_disabled"] = False
-            conn_kwargs["ssl_verify_cert"] = os.getenv("CRD_DB_SSL_VERIFY", "false").lower() == "true"
-
-        return mysql.connector.connect(**conn_kwargs)
+        conn = pool.get_connection()
+        try:
+            conn.ping(reconnect=True, attempts=2, delay=0.2)
+            if conn.is_connected():
+                return conn
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
+    except Exception:
+        pass
+    return _open_fresh_db_connection()
 
 
 @app.before_request
@@ -207,14 +214,25 @@ def open_db():
     ):
         return None
 
-    g.db = get_db_connection()
-    g.cursor = g.db.cursor(dictionary=True, buffered=True)
-    if not getattr(g.db, "_crd_tz_set", False):
+    for attempt in range(2):
+        conn = None
         try:
-            g.cursor.execute("SET time_zone = '+05:30'")
-            setattr(g.db, "_crd_tz_set", True)
-        except Exception:
-            pass
+            conn = get_db_connection() if attempt == 0 else _open_fresh_db_connection()
+            cur = conn.cursor(dictionary=True, buffered=True)
+            if not getattr(conn, "_crd_tz_set", False):
+                cur.execute("SET time_zone = '+05:30'")
+                setattr(conn, "_crd_tz_set", True)
+            g.db = conn
+            g.cursor = cur
+            return None
+        except Exception as db_err:
+            try:
+                if conn:
+                    conn.close()
+            except Exception:
+                pass
+            if attempt == 1:
+                raise db_err
 
 
 
@@ -768,7 +786,32 @@ def require_authenticated_api_request():
             if user:
                 set_cached_user(user_id, user)
         except Exception:
-            return jsonify({"success": False, "message": "Unable to verify the current user."}), 401
+            # Retry once with a fresh DB connection if the pooled socket dropped; never falsely return 401
+            try:
+                try:
+                    if getattr(g, "cursor", None):
+                        g.cursor.close()
+                except Exception:
+                    pass
+                try:
+                    if getattr(g, "db", None):
+                        g.db.close()
+                except Exception:
+                    pass
+                g.db = _open_fresh_db_connection()
+                g.cursor = g.db.cursor(dictionary=True, buffered=True)
+                g.cursor.execute("SET time_zone = '+05:30'")
+                setattr(g.db, "_crd_tz_set", True)
+                g.cursor.execute(
+                    "SELECT id, username, full_name, role, status FROM users WHERE id = %s LIMIT 1",
+                    (user_id,)
+                )
+                user = g.cursor.fetchone()
+                if user:
+                    set_cached_user(user_id, user)
+            except Exception as retry_err:
+                print("Auth DB verification error:", retry_err)
+                return jsonify({"success": False, "message": "Database temporarily unavailable. Please retry."}), 503
 
     if not user or str(user.get("status") or "").lower() != "active":
         return jsonify({"success": False, "message": "This user account is not active."}), 401
@@ -810,6 +853,18 @@ def add_no_cache_headers(response):
         response.headers["Access-Control-Allow-Credentials"] = "true"
 
     return response
+
+
+@app.errorhandler(Exception)
+def handle_unexpected_error(err):
+    from werkzeug.exceptions import HTTPException
+    if isinstance(err, HTTPException):
+        return err
+    print("Unhandled server error:", err)
+    return jsonify({
+        "success": False,
+        "message": "Server temporarily unavailable or encountered an unexpected error. Please retry."
+    }), 500
 
 
 def roles_required(*roles):

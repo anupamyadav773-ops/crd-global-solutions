@@ -383,15 +383,43 @@
         const headers = new Headers(init.headers || {});
         headers.set("Authorization", `Bearer ${token}`);
 
-        const response = await originalFetch(targetUrl, {
-            ...init,
-            headers
-        });
+        const method = String(init.method || "GET").toUpperCase();
+        const isIdempotent = method === "GET" || method === "HEAD";
+        const maxRetries = (isIdempotent && init.noRetry !== true) ? 2 : 0;
 
-        if (response.status === 401) {
-            redirectToLogin();
-        } else if (response.status === 403) {
-            console.warn("Access Forbidden (403):", targetUrl);
+        let lastError = null;
+        let response = null;
+
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+            try {
+                response = await originalFetch(targetUrl, {
+                    ...init,
+                    headers
+                });
+
+                if (response.status === 401) {
+                    redirectToLogin();
+                    return response;
+                }
+
+                // Auto-retry idempotent GET/HEAD calls if server is cold-starting / DB reconnecting (500/502/503/504)
+                if (isIdempotent && attempt < maxRetries && [500, 502, 503, 504].includes(response.status)) {
+                    await new Promise((res) => setTimeout(res, 700 * (attempt + 1)));
+                    continue;
+                }
+
+                if (response.status === 403) {
+                    console.warn("Access Forbidden (403):", targetUrl);
+                }
+                return response;
+            } catch (err) {
+                lastError = err;
+                if (attempt < maxRetries) {
+                    await new Promise((res) => setTimeout(res, 700 * (attempt + 1)));
+                    continue;
+                }
+                throw lastError;
+            }
         }
         return response;
     };

@@ -7903,71 +7903,94 @@ def delete_product_route(product_id):
         if not prod:
             return jsonify({"success": False, "message": "Product नहीं मिला"}), 404
 
-        # Check if product is used in real sales invoices (excluding Quotations), purchases, or services
+        # Check if product is used in Sales Bills, Quotations, Purchase Bills, or Services
         blocking_refs = []
 
         g.cursor.execute(
             """
-            SELECT DISTINCT si.invoice_number
+            SELECT si.id, si.invoice_number
             FROM sales_invoice_items sii
             INNER JOIN sales_invoices si ON si.id = sii.invoice_id
             WHERE sii.product_id = %s
               AND (si.document_type IS NULL OR si.document_type != 'Quotation')
-            LIMIT 5
+            GROUP BY si.id, si.invoice_number
+            ORDER BY si.id DESC
+            LIMIT 20
             """,
             (product_id,),
         )
         inv_refs = [r["invoice_number"] for r in g.cursor.fetchall() if r.get("invoice_number")]
         if inv_refs:
-            blocking_refs.append("Sales: " + ", ".join(inv_refs))
+            blocking_refs.append("Sale Bill: " + ", ".join(inv_refs))
 
         g.cursor.execute(
             """
-            SELECT DISTINCT pi.purchase_number
+            SELECT si.id, si.invoice_number
+            FROM sales_invoice_items sii
+            INNER JOIN sales_invoices si ON si.id = sii.invoice_id
+            WHERE sii.product_id = %s
+              AND si.document_type = 'Quotation'
+            GROUP BY si.id, si.invoice_number
+            ORDER BY si.id DESC
+            LIMIT 20
+            """,
+            (product_id,),
+        )
+        qtn_refs = [r["invoice_number"] for r in g.cursor.fetchall() if r.get("invoice_number")]
+        if qtn_refs:
+            blocking_refs.append("Quotation: " + ", ".join(qtn_refs))
+
+        g.cursor.execute(
+            """
+            SELECT pi.id, pi.purchase_number
             FROM purchase_invoice_items pii
             INNER JOIN purchase_invoices pi ON pi.id = pii.purchase_invoice_id
             WHERE pii.product_id = %s
-            LIMIT 5
+            GROUP BY pi.id, pi.purchase_number
+            ORDER BY pi.id DESC
+            LIMIT 20
             """,
             (product_id,),
         )
         pur_refs = [r["purchase_number"] for r in g.cursor.fetchall() if r.get("purchase_number")]
         if pur_refs:
-            blocking_refs.append("Purchase: " + ", ".join(pur_refs))
+            blocking_refs.append("Purchase Bill: " + ", ".join(pur_refs))
 
         try:
             g.cursor.execute(
-                "SELECT service_number FROM service_jobs WHERE product_id = %s LIMIT 5",
+                "SELECT service_number FROM service_jobs WHERE product_id = %s ORDER BY id DESC LIMIT 20",
                 (product_id,),
             )
             srv_refs = [r["service_number"] for r in g.cursor.fetchall() if r.get("service_number")]
             g.cursor.execute(
                 """
-                SELECT DISTINCT sj.service_number
+                SELECT sj.id, sj.service_number
                 FROM service_job_parts sjp
                 INNER JOIN service_jobs sj ON sj.id = sjp.service_job_id
                 WHERE sjp.product_id = %s
-                LIMIT 5
+                GROUP BY sj.id, sj.service_number
+                ORDER BY sj.id DESC
+                LIMIT 20
                 """,
                 (product_id,),
             )
             srv_part_refs = [r["service_number"] for r in g.cursor.fetchall() if r.get("service_number")]
-            all_srv = sorted(set(srv_refs + srv_part_refs))[:5]
+            all_srv = sorted(set(srv_refs + srv_part_refs))[:20]
             if all_srv:
                 blocking_refs.append("Service: " + ", ".join(all_srv))
         except Exception as check_err:
             print("Check service usage skipped:", check_err)
 
-        in_use = len(blocking_refs) > 0
-
-        if in_use:
-            g.cursor.execute("UPDATE products SET status = 'Inactive' WHERE id = %s", (product_id,))
-            g.db.commit()
-            refs_text = " | ".join(blocking_refs)
+        if blocking_refs:
+            details_lines = "\n".join(f"• {ref}" for ref in blocking_refs)
             return jsonify({
-                "success": True,
-                "message": f"Product '{prod['product_name']}' बिलों में इस्तेमाल हुआ है ({refs_text}), इसलिए सुरक्षा के लिए इसे Inactive कर दिया गया।"
-            })
+                "success": False,
+                "message": (
+                    f"Product '{prod['product_name']}' डिलीट नहीं किया जा सकता क्योंकि यह निम्न रिकॉर्ड्स में इस्तेमाल हुआ है:\n\n"
+                    f"{details_lines}\n\n"
+                    f"पहले इन बिलों / कोटेशन / सर्विस से इसे हटाएं, फिर डिलीट करें।"
+                )
+            }), 400
         else:
             for tbl, col in [("product_location_stock", "product_id"), ("product_serials", "product_id")]:
                 try:

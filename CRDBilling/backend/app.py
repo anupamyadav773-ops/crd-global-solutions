@@ -9165,6 +9165,7 @@ def get_purchase_details(purchase_id):
                 "location_name": item.get("location_name") or "Main Counter",
                 "product_name": item.get("product_name") or "Product",
                 "brand": item.get("brand") or "-",
+                "unit": item.get("unit") or item.get("primary_unit") or "Pcs",
                 "quantity": float(item["quantity"] or 0),
                 "rate": float(item["rate"] or 0),
                 "discount": float(item["discount"] or 0),

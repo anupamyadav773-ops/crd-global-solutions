@@ -178,31 +178,75 @@ if (printPreviewBtn) {
 }
 
 function formatMoney(value) {
-    return "₹ " + Number(value || 0).toFixed(2);
+    return money(value);
+}
+
+function formatQty(value) {
+    const num = Number(value || 0);
+    return Number.isInteger(num) ? String(num) : String(Number(num.toFixed(2)));
+}
+
+function getCompanyHeaderDetails() {
+    try {
+        const stored = (typeof window.getCompanySettings === "function" ? window.getCompanySettings() : null)
+            || JSON.parse(localStorage.getItem("companySettings") || "{}");
+        const companyName = stored.company_name || stored.business_name || "CRD Global Solutions";
+        const addrParts = [stored.address, stored.city, stored.state].filter(Boolean);
+        if (stored.pincode && addrParts.length) {
+            addrParts[addrParts.length - 1] += ` - ${stored.pincode}`;
+        }
+        const metaLines = [];
+        if (addrParts.length) metaLines.push(escapeHtml(addrParts.join(", ")));
+        const contactParts = [];
+        if (stored.phone || stored.mobile) contactParts.push(`Phone: ${escapeHtml(stored.phone || stored.mobile)}`);
+        if (stored.gstin || stored.gst_number) contactParts.push(`GSTIN: ${escapeHtml(stored.gstin || stored.gst_number)}`);
+        if (contactParts.length) metaLines.push(contactParts.join(" | "));
+        return {
+            companyName,
+            subHtml: metaLines.join("<br>") || "Solar & Electrical Purchase Record"
+        };
+    } catch (e) {
+        return {
+            companyName: "CRD Global Solutions",
+            subHtml: "Solar & Electrical Purchase Record"
+        };
+    }
 }
 
 function buildPurchasePreview(data) {
     const purchase = data && data.purchase ? data.purchase : {};
     const items = Array.isArray(data && data.items) ? data.items : [];
+    const biz = getCompanyHeaderDetails();
 
     const subtotal = Number(purchase.subtotal || 0);
     const discount = Number(purchase.discount || 0);
     const taxAmount = Number(purchase.tax_amount || 0);
     const grandTotal = Number(purchase.grand_total || 0);
 
-    const itemsHtml = items.map(function(item) {
+    const itemsHtml = items.map(function(item, idx) {
         const serialText = Array.isArray(item.serials) && item.serials.length
             ? item.serials.map((s) => s.serial_number || "-").join(", ")
             : "-";
+        const unitLabel = item.unit ? ` ${escapeHtml(item.unit)}` : "";
+        const brandNote = item.brand && item.brand !== "-"
+            ? `<span class="preview-item-sub">Brand: ${escapeHtml(item.brand)}</span>`
+            : "";
+        const gstRate = Number(item.gst_rate || 0);
+        const gstAmt = Number(item.gst_amount || 0);
+        const gstDisplay = gstAmt > 0
+            ? `${gstRate}%<span class="preview-item-sub">${escapeHtml(money(gstAmt))}</span>`
+            : `${gstRate}%`;
+
         return `
             <tr>
-                <td>${escapeHtml(item.product_name || "-")}</td>
-                <td>${Number(item.quantity || 0)}</td>
-                <td>${escapeHtml(item.rate || 0)}</td>
-                <td>${escapeHtml(item.discount || 0)}</td>
-                <td>${Number(item.gst_rate || 0)}%</td>
-                <td>${escapeHtml(formatMoney(item.line_total || 0))}</td>
-                <td>${escapeHtml(serialText)}</td>
+                <td class="col-sr">${idx + 1}</td>
+                <td class="col-product"><strong>${escapeHtml(item.product_name || "-")}</strong>${brandNote}</td>
+                <td class="col-qty">${escapeHtml(formatQty(item.quantity))}${unitLabel}</td>
+                <td class="col-rate">${escapeHtml(money(item.rate || 0))}</td>
+                <td class="col-disc">${escapeHtml(money(item.discount || 0))}</td>
+                <td class="col-gst">${gstDisplay}</td>
+                <td class="col-amount">${escapeHtml(money(item.line_total || 0))}</td>
+                <td class="col-serial">${escapeHtml(serialText)}</td>
             </tr>
         `;
     }).join("");
@@ -211,19 +255,20 @@ function buildPurchasePreview(data) {
         <div class="invoice-print-shell">
             <div class="preview-header">
                 <div>
-                    <h4>CRD Global Solutions</h4>
-                    <span>Purchase Invoice</span>
+                    <h4>${escapeHtml(biz.companyName)}</h4>
+                    <div class="company-sub">${biz.subHtml}</div>
                 </div>
                 <div class="invoice-meta">
-                    <div><strong>Purchase #</strong> ${escapeHtml(purchase.purchase_number || "-")}</div>
-                    <div><strong>Date:</strong> ${escapeHtml(purchase.purchase_date || "-")}</div>
+                    <div class="doc-title-badge">Purchase Invoice</div>
+                    <div><strong>Purchase #:</strong> ${escapeHtml(purchase.purchase_number || "-")}</div>
+                    <div><strong>Date:</strong> ${escapeHtml(dateText(purchase.purchase_date))}</div>
                 </div>
             </div>
 
             <div class="preview-grid">
                 <div class="preview-box">
                     <strong>Supplier Details</strong>
-                    ${escapeHtml(purchase.supplier_name || "Unknown Supplier")}<br>
+                    <div class="supplier-title">${escapeHtml(purchase.supplier_name || "Unknown Supplier")}</div>
                     ${purchase.supplier_mobile && purchase.supplier_mobile !== "-" ? "Mobile: " + escapeHtml(purchase.supplier_mobile) + "<br>" : ""}
                     ${purchase.supplier_address && purchase.supplier_address !== "-" ? "Address: " + escapeHtml(purchase.supplier_address) + "<br>" : ""}
                     ${purchase.supplier_gstin && purchase.supplier_gstin !== "-" ? "GSTIN: " + escapeHtml(purchase.supplier_gstin) + "<br>" : ""}
@@ -231,38 +276,41 @@ function buildPurchasePreview(data) {
                 </div>
                 <div class="preview-box">
                     <strong>Payment Information</strong>
-                    Payment Method: ${escapeHtml(purchase.payment_method || "-")}<br>
-                    Payment Status: ${escapeHtml(purchase.payment_status || "-")}
+                    Payment Method: <b>${escapeHtml(purchase.payment_method || "-")}</b><br>
+                    Payment Status: <b>${escapeHtml(purchase.payment_status || "-")}</b><br>
+                    Total Items: <b>${items.length}</b>
                 </div>
             </div>
 
             <table class="preview-items">
                 <thead>
                     <tr>
-                        <th>Product</th>
-                        <th>Qty</th>
-                        <th>Rate</th>
-                        <th>Discount</th>
-                        <th>GST</th>
-                        <th>Amount</th>
-                        <th>Serial Number</th>
+                        <th class="col-sr">#</th>
+                        <th class="col-product">Product</th>
+                        <th class="col-qty">Qty</th>
+                        <th class="col-rate">Rate</th>
+                        <th class="col-disc">Discount</th>
+                        <th class="col-gst">GST</th>
+                        <th class="col-amount">Amount</th>
+                        <th class="col-serial">Serial No.</th>
                     </tr>
                 </thead>
-                <tbody>${itemsHtml || '<tr><td colspan="7">No items added</td></tr>'}</tbody>
+                <tbody>${itemsHtml || '<tr><td colspan="8" style="text-align:center; padding:14px;">No items added</td></tr>'}</tbody>
             </table>
 
-            <div class="preview-summary">
-                <div class="preview-summary-card">
-                    <div class="summary-row"><span>Subtotal</span><span>${formatMoney(subtotal)}</span></div>
-                    <div class="summary-row"><span>Discount</span><span>${formatMoney(discount)}</span></div>
-                    <div class="summary-row"><span>Tax</span><span>${formatMoney(taxAmount)}</span></div>
-                    <div class="summary-row total"><span>Grand Total</span><span>${formatMoney(grandTotal)}</span></div>
+            <div class="preview-bottom">
+                <div class="preview-box preview-notes-box">
+                    <strong>Notes</strong>
+                    ${escapeHtml(purchase.notes || "-")}
                 </div>
-            </div>
-
-            <div class="preview-box" style="margin-top:18px;">
-                <strong>Notes</strong>
-                ${escapeHtml(purchase.notes || "-")}
+                <div class="preview-summary">
+                    <div class="preview-summary-card">
+                        <div class="summary-row"><span>Subtotal</span><span>${escapeHtml(money(subtotal))}</span></div>
+                        <div class="summary-row"><span>Discount</span><span>- ${escapeHtml(money(discount))}</span></div>
+                        <div class="summary-row"><span>Tax (GST)</span><span>${escapeHtml(money(taxAmount))}</span></div>
+                        <div class="summary-row total"><span>Grand Total</span><span>${escapeHtml(money(grandTotal))}</span></div>
+                    </div>
+                </div>
             </div>
         </div>
     `;
@@ -274,20 +322,27 @@ async function viewPurchase(purchaseId) {
         const result = await response.json();
         if (!result.success) {
             alert(result.message || "Purchase invoice not found.");
-            return;
+            return false;
         }
 
         document.getElementById("previewContent").innerHTML = buildPurchasePreview(result);
         openPreviewModal();
+        return true;
     } catch (error) {
         console.error("Purchase view error:", error);
         alert("Unable to load purchase details.");
+        return false;
     }
 }
 
 async function printPurchase(purchaseId) {
-    await viewPurchase(purchaseId);
-    window.print();
+    const loaded = await viewPurchase(purchaseId);
+    if (!loaded) return;
+    requestAnimationFrame(function() {
+        setTimeout(function() {
+            window.print();
+        }, 120);
+    });
 }
 
 function editPurchase(purchaseId) {

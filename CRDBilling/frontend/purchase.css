@@ -164,7 +164,8 @@ body {
 
 .table-container {
     width: 100%;
-
+    min-height: 380px;
+    padding-bottom: 16px;
     overflow-x: auto;
 }
 
@@ -504,19 +505,17 @@ tr.active-search-row {
 
 /* LIVE FLOATING SEARCH RESULTS DROPDOWN */
 .product-live-results {
-    position: absolute;
-    top: calc(100% + 4px);
-    left: 0;
-    width: 100%;
-    min-width: 320px;
-    max-width: 440px;
-    max-height: 250px;
+    position: fixed;
+    width: 420px;
+    min-width: 340px;
+    max-width: min(500px, calc(100vw - 24px));
+    max-height: 300px;
     overflow-y: auto;
     background: #ffffff;
     border: 1.5px solid #ff6600;
-    border-radius: 6px;
-    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.18);
-    z-index: 10000;
+    border-radius: 8px;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
+    z-index: 10050;
     display: none;
 }
 

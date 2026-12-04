@@ -319,6 +319,36 @@ function setupProductSearch(row) {
 
     if (!searchInput || !productSelect || !liveResults) return;
 
+    function positionLiveResults() {
+        const anchor = searchInput.closest(".product-search-input-wrap") || searchInput;
+        const rect = anchor.getBoundingClientRect();
+        const viewportH = window.innerHeight || document.documentElement.clientHeight;
+        const viewportW = window.innerWidth || document.documentElement.clientWidth;
+        const targetWidth = Math.min(Math.max(rect.width + 60, 380), 500, viewportW - 24);
+        let left = rect.left;
+        if (left + targetWidth > viewportW - 12) {
+            left = Math.max(12, viewportW - targetWidth - 12);
+        }
+
+        const spaceBelow = viewportH - rect.bottom - 12;
+        const spaceAbove = rect.top - 12;
+
+        liveResults.style.width = `${targetWidth}px`;
+        liveResults.style.left = `${left}px`;
+
+        if (spaceBelow < 180 && spaceAbove > spaceBelow) {
+            const maxH = Math.min(300, Math.max(150, spaceAbove));
+            liveResults.style.maxHeight = `${maxH}px`;
+            liveResults.style.top = "auto";
+            liveResults.style.bottom = `${viewportH - rect.top + 4}px`;
+        } else {
+            const maxH = Math.min(300, Math.max(180, spaceBelow));
+            liveResults.style.maxHeight = `${maxH}px`;
+            liveResults.style.bottom = "auto";
+            liveResults.style.top = `${rect.bottom + 4}px`;
+        }
+    }
+
     function renderLiveResults(query = "") {
         document.querySelectorAll(".product-live-results").forEach(el => {
             if (el !== liveResults) el.style.display = "none";
@@ -349,6 +379,7 @@ function setupProductSearch(row) {
                     </a>
                 </div>
             `;
+            positionLiveResults();
             liveResults.style.display = "block";
             row.classList.add("active-search-row");
             return;
@@ -383,9 +414,19 @@ function setupProductSearch(row) {
             });
         });
 
+        positionLiveResults();
         liveResults.style.display = "block";
         row.classList.add("active-search-row");
     }
+
+    const repositionIfOpen = (e) => {
+        if (e && e.target === liveResults) return;
+        if (liveResults.style.display === "block") {
+            positionLiveResults();
+        }
+    };
+    window.addEventListener("resize", repositionIfOpen);
+    window.addEventListener("scroll", repositionIfOpen, true);
 
     searchInput.addEventListener("input", () => {
         renderLiveResults(searchInput.value);

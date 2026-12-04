@@ -551,6 +551,11 @@ async function loadProduct(id) {
             document.getElementById("warranty_months").value = product.warranty_months != null ? product.warranty_months : 0;
         }
 
+        const statusGroup = document.getElementById("status_group");
+        const statusSel = document.getElementById("product_status");
+        if (statusGroup) statusGroup.style.display = "block";
+        if (statusSel) statusSel.value = product.status || "Active";
+
         toggleItemTypeFields();
 
         if (product.item_type === "Service") {
@@ -682,7 +687,10 @@ productForm.addEventListener(
                 ).value || "No",
 
             warranty_months:
-                parseInt(document.getElementById("warranty_months")?.value || 0, 10) || 0
+                parseInt(document.getElementById("warranty_months")?.value || 0, 10) || 0,
+
+            status:
+                document.getElementById("product_status")?.value || "Active"
 
         };
 

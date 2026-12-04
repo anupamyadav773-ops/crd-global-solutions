@@ -258,13 +258,31 @@ function displayProducts(products) {
             </td>
 
             <td class="col-status">
-                <span class="${statusClass}">
+                <span class="${statusClass}" style="cursor:pointer;" onclick="toggleProductStatus(${product.id}, '${escapeHtml(product.status || "Active")}')" title="${(product.status || "Active") === "Inactive" ? "Click to Activate Product" : "Click to Deactivate Product"}">
                     ${product.status || "Active"}
                 </span>
             </td>
 
             <td class="col-action">
                 <div class="action-btn-group">
+                    ${String(product.status || "Active").toLowerCase() === "inactive" ? `
+                    <button
+                        class="action-btn activate-btn"
+                        onclick="toggleProductStatus(${product.id}, 'Inactive')"
+                        title="Activate Product (प्रोडक्ट को वापस Active करें)"
+                    >
+                        ✅ Activate
+                    </button>
+                    ` : `
+                    <button
+                        class="action-btn deactivate-btn"
+                        onclick="toggleProductStatus(${product.id}, 'Active')"
+                        title="Deactivate Product (Inactive करें)"
+                    >
+                        ⏸️ Inactive
+                    </button>
+                    `}
+
                     <button
                         class="action-btn edit-btn"
                         onclick="editProduct(${product.id})"
@@ -359,8 +377,37 @@ async function deleteProduct(id) {
 
 }
 
+async function toggleProductStatus(id, currentStatus) {
+    const isCurrentlyInactive = String(currentStatus || "").trim().toLowerCase() === "inactive";
+    const nextStatus = isCurrentlyInactive ? "Active" : "Inactive";
+    const actionLabel = isCurrentlyInactive ? "Active (सक्रिय)" : "Inactive (निष्क्रिय)";
+
+    if (!confirm(`क्या आप वाकई इस प्रोडक्ट (ID: ${id}) को ${actionLabel} करना चाहते हैं?`)) {
+        return;
+    }
+
+    try {
+        const response = await fetch(`API_BASE_URL/products/${id}/status`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ status: nextStatus })
+        });
+        const result = await response.json();
+        if (result.success) {
+            alert(nextStatus === "Active" ? "✅ प्रोडक्ट सफलतापूर्वक Active कर दिया गया!" : "⏸️ प्रोडक्ट Inactive कर दिया गया।");
+            await loadProducts();
+        } else {
+            alert(result.message || "Status अपडेट नहीं हो पाया");
+        }
+    } catch (err) {
+        console.error("Toggle status error:", err);
+        alert("Server से connection नहीं हो पाया");
+    }
+}
+
 window.editProduct = editProduct;
 window.deleteProduct = deleteProduct;
+window.toggleProductStatus = toggleProductStatus;
 
 async function downloadImportTemplate() {
     try {

@@ -7793,10 +7793,18 @@ def update_product(product_id):
         cols_in_db = {row["Field"] for row in g.cursor.fetchall()}
 
         # Preserve purchase_price & secondary_purchase_price managed automatically by Purchase Entries
-        g.cursor.execute("SELECT purchase_price, secondary_purchase_price FROM products WHERE id = %s LIMIT 1", (product_id,))
+        g.cursor.execute("SELECT purchase_price, secondary_purchase_price, status FROM products WHERE id = %s LIMIT 1", (product_id,))
         existing_pp_row = g.cursor.fetchone() or {}
         purchase_price = float(existing_pp_row.get("purchase_price") or 0)
         secondary_purchase_price = float(existing_pp_row.get("secondary_purchase_price") or 0)
+        req_status = (data.get("status") or "").strip()
+        if req_status not in {"Active", "Inactive"}:
+            req_status = existing_pp_row.get("status") or "Active"
+        if req_status == "Inactive" and float(stock or 0) > 0:
+            return jsonify({
+                "success": False,
+                "message": "स्टॉक उपलब्ध है। प्रोडक्ट को Inactive करने के लिए पहले स्टॉक 0 करें।"
+            }), 400
 
         candidate_fields = {
             "product_name": product_name,
@@ -7815,7 +7823,8 @@ def update_product(product_id):
             "min_stock": min_stock,
             "gst_rate": gst_rate,
             "track_serial": track_serial,
-            "warranty_months": warranty_months
+            "warranty_months": warranty_months,
+            "status": req_status
         }
 
         update_fields = [f for f in candidate_fields if f in cols_in_db]

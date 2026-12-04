@@ -3011,6 +3011,119 @@ def compute_invoice_cogs_map(invoice_ids):
     return {int(inv_id): round(cost_by_invoice.get(int(inv_id), 0.0), 2) for inv_id in invoice_ids}
 
 
+def get_latest_purchase_cost_map(product_ids):
+    """Return {product_id: latest_base_unit_cost} from purchase_invoice_items ordered by purchase_date DESC, id DESC."""
+    pids = sorted({int(pid) for pid in (product_ids or []) if pid})
+    if not pids:
+        return {}
+    placeholders = ", ".join(["%s"] * len(pids))
+    g.cursor.execute(
+        f"""
+        SELECT
+            pii.product_id,
+            pii.line_total,
+            pii.rate,
+            pii.conversion_factor,
+            COALESCE(NULLIF(pii.base_quantity, 0), NULLIF(pii.quantity, 0), 1) AS base_qty
+        FROM purchase_invoice_items pii
+        INNER JOIN purchase_invoices pi ON pi.id = pii.purchase_invoice_id
+        WHERE pii.product_id IN ({placeholders})
+          AND (pii.rate > 0 OR pii.line_total > 0)
+        ORDER BY pi.purchase_date DESC, pii.id DESC
+        """,
+        tuple(pids),
+    )
+    latest_map = {}
+    for pr in g.cursor.fetchall():
+        pid = int(pr["product_id"])
+        if pid in latest_map:
+            continue
+        line_tot = float(pr.get("line_total") or 0)
+        base_qty = float(pr.get("base_qty") or 1)
+        if line_tot > 0 and base_qty > 0:
+            latest_map[pid] = line_tot / base_qty
+        else:
+            conv = float(pr.get("conversion_factor") or 1) or 1.0
+            latest_map[pid] = float(pr.get("rate") or 0) / conv
+    return latest_map
+
+
+def sync_products_purchase_price_from_purchases(product_ids):
+    """Auto-update products.purchase_price & secondary_purchase_price from latest purchase entries."""
+    pids = sorted({int(pid) for pid in (product_ids or []) if pid})
+    if not pids:
+        return
+
+    latest_cost_map = get_latest_purchase_cost_map(pids)
+    placeholders = ", ".join(["%s"] * len(pids))
+    g.cursor.execute(
+        f"""
+        SELECT id, item_type, unit, secondary_unit, conversion_rate
+        FROM products
+        WHERE id IN ({placeholders})
+        """,
+        tuple(pids),
+    )
+    for prod in g.cursor.fetchall():
+        if str(prod.get("item_type") or "Product").strip() == "Service":
+            continue
+        pid = int(prod["id"])
+        cost_per_base = float(latest_cost_map.get(pid, 0.0) or 0.0)
+        u1 = (prod.get("unit") or "Piece").strip()
+        u2 = (prod.get("secondary_unit") or "").strip()
+        crate = float(prod.get("conversion_rate") or 1)
+
+        if u2 and u2 != u1 and crate > 1:
+            sec_pp = round(cost_per_base, 2)
+            pri_pp = round(cost_per_base * crate, 2)
+        else:
+            pri_pp = round(cost_per_base, 2)
+            sec_pp = pri_pp if u2 else 0.0
+
+        g.cursor.execute(
+            """
+            UPDATE products
+            SET purchase_price = %s,
+                secondary_purchase_price = %s
+            WHERE id = %s
+            """,
+            (pri_pp, sec_pp, pid),
+        )
+
+
+def get_effective_product_base_cost_map(product_rows):
+    """Return {product_id: effective_base_unit_cost} using secondary/primary purchase_price with fallback to latest purchase."""
+    if not product_rows:
+        return {}
+
+    cost_map = {}
+    missing_pids = []
+    for prod in product_rows:
+        pid = int(prod["id"])
+        u1 = (prod.get("unit") or "Piece").strip()
+        u2 = (prod.get("secondary_unit") or "").strip()
+        crate = float(prod.get("conversion_rate") or 1)
+        pp = float(prod.get("purchase_price") or 0)
+        sec_pp = float(prod.get("secondary_purchase_price") or 0)
+
+        if u2 and u2 != u1 and crate > 1:
+            unit_cost = sec_pp if sec_pp > 0 else (pp / crate if pp > 0 else 0.0)
+        else:
+            unit_cost = pp
+
+        cost_map[pid] = unit_cost
+        if unit_cost <= 0:
+            missing_pids.append(pid)
+
+    if missing_pids:
+        latest_map = get_latest_purchase_cost_map(missing_pids)
+        for pid in missing_pids:
+            if latest_map.get(pid, 0.0) > 0:
+                cost_map[pid] = latest_map[pid]
+
+    return cost_map
+
+
 @app.route("/reports/valuation", methods=["GET"])
 def reports_valuation():
     try:
@@ -3046,19 +3159,36 @@ def reports_valuation():
 
         # 2. Total Stock Value (Physical Stock)
         g.cursor.execute("""
-            SELECT 
-                COALESCE(SUM(stock * purchase_price), 0) AS purchase_value,
-                COALESCE(SUM(stock * sale_price), 0) AS retail_value,
-                COALESCE(SUM(stock), 0) AS total_units,
-                COUNT(*) AS product_count
+            SELECT id, unit, secondary_unit, conversion_rate, stock, purchase_price, secondary_purchase_price, sale_price, secondary_sale_price
             FROM products
-            WHERE item_type != 'Service'
+            WHERE COALESCE(item_type, 'Product') <> 'Service'
         """)
-        stock_row = g.cursor.fetchone() or {}
-        stock_purchase_val = float(stock_row.get("purchase_value") or 0)
-        stock_retail_val = float(stock_row.get("retail_value") or 0)
-        stock_units = float(stock_row.get("total_units") or 0)
-        stock_prod_count = int(stock_row.get("product_count") or 0)
+        stock_products = g.cursor.fetchall()
+        base_cost_map = get_effective_product_base_cost_map(stock_products)
+        stock_purchase_val = 0.0
+        stock_retail_val = 0.0
+        stock_units = 0.0
+        stock_prod_count = len(stock_products)
+
+        for sp in stock_products:
+            qty = float(sp.get("stock") or 0)
+            stock_units += qty
+            unit_cost = float(base_cost_map.get(int(sp["id"]), 0.0) or 0.0)
+            stock_purchase_val += qty * unit_cost
+
+            u1 = (sp.get("unit") or "Piece").strip()
+            u2 = (sp.get("secondary_unit") or "").strip()
+            crate = float(sp.get("conversion_rate") or 1)
+            sale_p = float(sp.get("sale_price") or 0)
+            sec_sale_p = float(sp.get("secondary_sale_price") or 0)
+            if u2 and u2 != u1 and crate > 1:
+                unit_sale = sec_sale_p if sec_sale_p > 0 else (sale_p / crate if sale_p > 0 else 0.0)
+            else:
+                unit_sale = sale_p
+            stock_retail_val += qty * unit_sale
+
+        stock_purchase_val = round(stock_purchase_val, 2)
+        stock_retail_val = round(stock_retail_val, 2)
 
         # 3. Customer Receivables / Credit Balance (Market Dues)
         g.cursor.execute("""
@@ -6927,9 +7057,11 @@ def add_product():
         secondary_purchase_price = 0.0
 
     description = data.get("description", "")
-    purchase_price = data.get("purchase_price", 0)
+    # New products always start with purchase_price = 0 and stock = 0; populated automatically from Purchase Entry
+    purchase_price = 0.0
+    secondary_purchase_price = 0.0
     sale_price = data.get("sale_price", 0)
-    stock = data.get("stock", 0) if item_type == "Product" else 0
+    stock = 0.0
     min_stock = data.get("min_stock", 0) if item_type == "Product" else 0
     gst_rate = data.get("gst_rate", 0)
     track_serial = data.get("track_serial", "No") if item_type == "Product" else "No"
@@ -7659,6 +7791,12 @@ def update_product(product_id):
         # Check actual columns in products table dynamically
         g.cursor.execute("SHOW COLUMNS FROM products")
         cols_in_db = {row["Field"] for row in g.cursor.fetchall()}
+
+        # Preserve purchase_price & secondary_purchase_price managed automatically by Purchase Entries
+        g.cursor.execute("SELECT purchase_price, secondary_purchase_price FROM products WHERE id = %s LIMIT 1", (product_id,))
+        existing_pp_row = g.cursor.fetchone() or {}
+        purchase_price = float(existing_pp_row.get("purchase_price") or 0)
+        secondary_purchase_price = float(existing_pp_row.get("secondary_purchase_price") or 0)
 
         candidate_fields = {
             "product_name": product_name,
@@ -8730,6 +8868,13 @@ def add_purchase():
 
 
         # ----------------------------------
+        # AUTO-UPDATE PRODUCT PURCHASE PRICE
+        # ----------------------------------
+
+        purchased_pids = [it.get("product_id") for it in items if it.get("product_id")]
+        sync_products_purchase_price_from_purchases(purchased_pids)
+
+        # ----------------------------------
         # COMMIT
         # ----------------------------------
 
@@ -9314,6 +9459,12 @@ def update_purchase(purchase_id):
             )
         )
 
+        affected_pids = (
+            [r.get("product_id") for r in old_items if r.get("product_id")]
+            + [it.get("product_id") for it in validated_new_items if it.get("product_id")]
+        )
+        sync_products_purchase_price_from_purchases(affected_pids)
+
         g.db.commit()
 
         return jsonify({
@@ -9448,6 +9599,8 @@ def delete_purchase(purchase_id):
         # 5. Delete purchase items and invoice
         g.cursor.execute("DELETE FROM purchase_invoice_items WHERE purchase_invoice_id = %s", (purchase_id,))
         g.cursor.execute("DELETE FROM purchase_invoices WHERE id = %s", (purchase_id,))
+        deleted_pids = [r.get("product_id") for r in old_items if r.get("product_id")]
+        sync_products_purchase_price_from_purchases(deleted_pids)
         sync_document_sequence("purchase-billing", "next_purchase_number", "purchase_prefix", "PUR-")
         g.db.commit()
 
@@ -13849,10 +14002,11 @@ def reports_inventory():
                 p.stock,
                 p.min_stock,
                 p.purchase_price,
+                p.secondary_purchase_price,
                 p.track_serial,
-                ROUND(p.stock * p.purchase_price, 2) AS stock_value
+                0.00 AS stock_value
             FROM products p
-            WHERE p.item_type != 'Service'
+            WHERE COALESCE(p.item_type, 'Product') <> 'Service'
         """
         params = []
         if category:
@@ -13870,6 +14024,15 @@ def reports_inventory():
 
         g.cursor.execute(sql, tuple(params))
         rows = g.cursor.fetchall()
+
+        if rows:
+            inv_base_cost_map = get_effective_product_base_cost_map(rows)
+            for row in rows:
+                pid = int(row["id"])
+                stk_val = float(row.get("stock") or 0)
+                unit_cost = float(inv_base_cost_map.get(pid, 0.0) or 0.0)
+                row["purchase_price"] = round(unit_cost, 2)
+                row["stock_value"] = round(stk_val * unit_cost, 2)
 
         # Fetch location stock for all returned products
         if rows:

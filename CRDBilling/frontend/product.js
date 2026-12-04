@@ -373,6 +373,53 @@ function toggleItemTypeFields() {
 itemTypeSelect.addEventListener("change", toggleItemTypeFields);
 
 
+function applyAutoFieldLocks() {
+    const ppEl = document.getElementById("purchase_price");
+    const secPpEl = document.getElementById("secondary_purchase_price");
+    const stkEl = document.getElementById("stock");
+    const stkLabel = document.getElementById("stock_label");
+    const stkHint = document.getElementById("stock_hint");
+
+    if (ppEl) {
+        ppEl.readOnly = true;
+        ppEl.tabIndex = -1;
+        ppEl.style.background = "#f1f5f9";
+        ppEl.style.color = "#64748b";
+        ppEl.style.cursor = "not-allowed";
+        if (!productId) ppEl.value = 0;
+    }
+    if (secPpEl) {
+        secPpEl.readOnly = true;
+        secPpEl.tabIndex = -1;
+        secPpEl.style.background = "#f1f5f9";
+        secPpEl.style.color = "#64748b";
+        secPpEl.style.cursor = "not-allowed";
+        if (!productId) secPpEl.value = 0;
+    }
+    if (stkEl) {
+        if (!productId) {
+            stkEl.readOnly = true;
+            stkEl.tabIndex = -1;
+            stkEl.value = 0;
+            stkEl.style.background = "#f1f5f9";
+            stkEl.style.color = "#64748b";
+            stkEl.style.cursor = "not-allowed";
+            if (stkLabel) stkLabel.textContent = "Stock (🔒 Auto from Purchase)";
+            if (stkHint) stkHint.textContent = "🔒 नया प्रोडक्ट जोड़ते समय स्टॉक 0 रहेगा; Purchase Entry से अपने-आप बढ़ेगा।";
+        } else {
+            stkEl.readOnly = false;
+            stkEl.tabIndex = 0;
+            stkEl.style.background = "";
+            stkEl.style.color = "";
+            stkEl.style.cursor = "";
+            if (stkLabel) stkLabel.textContent = "Stock";
+            if (stkHint) stkHint.textContent = "Purchase व Sale के अनुसार स्टॉक अपने-आप अपडेट होता है।";
+        }
+    }
+}
+
+applyAutoFieldLocks();
+
 if (productId) {
 
     pageTitle.textContent =
@@ -597,30 +644,27 @@ productForm.addEventListener(
                     "conversion_rate"
                 )?.value || 1) || 1,
 
-            secondary_purchase_price:
-                parseFloat(document.getElementById(
-                    "secondary_purchase_price"
-                )?.value || 0) || 0,
+            secondary_purchase_price: productId
+                ? (parseFloat(document.getElementById("secondary_purchase_price")?.value || 0) || 0)
+                : 0,
 
             secondary_sale_price:
                 parseFloat(document.getElementById(
                     "secondary_sale_price"
                 )?.value || 0) || 0,
 
-            purchase_price:
-                parseFloat(document.getElementById(
-                    "purchase_price"
-                ).value) || 0,
+            purchase_price: productId
+                ? (parseFloat(document.getElementById("purchase_price").value) || 0)
+                : 0,
 
             sale_price:
                 parseFloat(document.getElementById(
                     "sale_price"
                 ).value) || 0,
 
-            stock:
-                parseFloat(document.getElementById(
-                    "stock"
-                ).value) || 0,
+            stock: productId
+                ? (parseFloat(document.getElementById("stock").value) || 0)
+                : 0,
 
             min_stock:
                 parseFloat(document.getElementById(

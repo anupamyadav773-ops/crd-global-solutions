@@ -6034,7 +6034,7 @@ def get_customers():
         page_size_arg = request.args.get("page_size")
         use_pagination = page_arg is not None or page_size_arg is not None
         page = max(1, int(page_arg or 1))
-        page_size = min(100, max(1, int(page_size_arg or 10)))
+        page_size = min(1000, max(1, int(page_size_arg or 10)))
         params = []
         customer_filter = ""
         sql = """

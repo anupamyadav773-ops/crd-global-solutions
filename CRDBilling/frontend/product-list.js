@@ -11,6 +11,7 @@ const importFileInput =
     document.getElementById("importFileInput");
 
 let allProducts = [];
+let transferProductsList = [];
 let productSearchTimer = null;
 const productPager = typeof createPagination === "function" ? createPagination({
     pageSizeSelectId: "pageSizeSelect",
@@ -510,7 +511,8 @@ function populateTransferProductDropdown(selectedProductId = null) {
     prodSelect.innerHTML = '<option value="">-- Product चुनें --</option>';
 
     // Filter physical products only
-    const physicalProducts = (allProducts || []).filter(p => p.item_type !== "Service");
+    const sourceList = (transferProductsList && transferProductsList.length > 0) ? transferProductsList : (allProducts || []);
+    const physicalProducts = sourceList.filter(p => p.item_type !== "Service");
 
     physicalProducts.forEach(p => {
         const opt = document.createElement("option");
@@ -525,11 +527,23 @@ function populateTransferProductDropdown(selectedProductId = null) {
     }
 }
 
+async function loadAllProductsForTransfer() {
+    try {
+        const res = await fetch("API_BASE_URL/products", { cache: "no-store" });
+        const data = await res.json();
+        if (data.success && Array.isArray(data.products)) {
+            transferProductsList = data.products;
+        }
+    } catch (e) {
+        console.warn("Transfer products fetch fallback:", e);
+    }
+}
+
 async function openStockTransferModal(productId = null) {
     const modal = document.getElementById("stockTransferModal");
     if (!modal) return;
 
-    await loadStockLocations();
+    await Promise.all([loadStockLocations(), loadAllProductsForTransfer()]);
     populateTransferProductDropdown(productId);
 
     // Set default date to today
@@ -618,7 +632,7 @@ async function onSourceLocationChange() {
 
     const sourceLocId = Number(sourceSelect.value);
     const productId = prodSelect.value;
-    const prod = (allProducts || []).find(p => String(p.id) === String(productId));
+    const prod = (transferProductsList.length ? transferProductsList : (allProducts || [])).find(p => String(p.id) === String(productId));
 
     // Update Source stock badge
     const matchedLoc = currentProductLocations.find(l => Number(l.location_id) === sourceLocId);
@@ -843,7 +857,7 @@ async function submitStockTransfer(event) {
     }
 
     // Check serial numbers if tracked
-    const prod = (allProducts || []).find(p => String(p.id) === String(productId));
+    const prod = (transferProductsList.length ? transferProductsList : (allProducts || [])).find(p => String(p.id) === String(productId));
     const isSerialTracked = prod && String(prod.track_serial || "").trim().toLowerCase() === "yes";
     let selectedSerials = [];
 

@@ -68,7 +68,9 @@ function displayCustomers(customers) {
     customers.forEach(function(customer) {
         const row = document.createElement("tr");
 
-        const statusClass = customer.status === "Active" ? "status-active" : "status-inactive";
+        const custStatus = customer.status || "Active";
+        const statusClass = custStatus === "Active" ? "status-active" : "status-inactive";
+        const statusTitle = custStatus === "Inactive" ? "Click to Activate Customer" : "Click to Deactivate Customer";
 
         const openingBal = Number(customer.opening_balance || 0);
         const dueBal = Number(customer.outstanding_balance != null ? customer.outstanding_balance : openingBal);
@@ -90,16 +92,20 @@ function displayCustomers(customers) {
             <td>${escapeHtml(customer.gstin || "-")}</td>
             <td>₹ ${openingBal.toFixed(2)}</td>
             <td>${dueDisplay}</td>
-            <td><span class="${statusClass}">${escapeHtml(customer.status || "Active")}</span></td>
+            <td>
+                <span class="${statusClass}" style="cursor:pointer;" onclick="toggleCustomerStatus(${customer.id}, '${escapeHtml(custStatus)}')" title="${statusTitle}">
+                    ${escapeHtml(custStatus)}
+                </span>
+            </td>
             <td style="white-space:nowrap;">
                 <button class="action-btn" style="background:#2563eb; color:#fff; font-weight:600; padding:5px 9px; border-radius:4px; border:none; cursor:pointer;" onclick="openCustomerLedger(${customer.id})" title="Customer Ledger & Due Settlement">
                     💰 Ledger
                 </button>
                 <button class="action-btn edit-btn" style="padding:5px 9px;" onclick="editCustomer(${customer.id})">
-                    Edit
+                    ✏️ Edit
                 </button>
-                <button class="action-btn delete-btn" style="padding:5px 9px;" onclick="deleteCustomer(${customer.id})">
-                    Deactivate
+                <button class="action-btn delete-btn" style="padding:5px 9px;" onclick="deleteCustomer(${customer.id})" title="Delete Customer">
+                    🗑️ Delete
                 </button>
             </td>
         `;
@@ -132,33 +138,63 @@ searchInput.addEventListener("input", function() {
 
 
 // ==========================================
-// EDIT & DEACTIVATE
+// EDIT, STATUS & DELETE
 // ==========================================
 
 function editCustomer(id) {
     window.location.href = "customer.html?id=" + id;
 }
 
-async function deleteCustomer(id) {
-    const confirmDelete = confirm("क्या आप इस customer को Deactivate करना चाहते हैं?");
-    if (!confirmDelete) return;
+async function toggleCustomerStatus(id, currentStatus) {
+    const nextStatus = currentStatus === "Inactive" ? "Active" : "Inactive";
+    const actionLabel = nextStatus === "Active" ? "Active" : "Inactive";
+    const confirmToggle = confirm(`क्या आप इस customer को ${actionLabel} करना चाहते हैं?`);
+    if (!confirmToggle) return;
 
     try {
-        const response = await fetch(API_BASE_URL + "/customers/" + id + "/deactivate", {
-            method: "PUT"
+        const response = await fetch(API_BASE_URL + "/customers/" + id + "/status", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ status: nextStatus })
         });
         const result = await response.json();
         if (result.success) {
-            alert("Customer Deactivated Successfully");
+            alert(`Customer ${actionLabel} हो गया।`);
             loadCustomers();
         } else {
-            alert(result.message || "Failed to deactivate customer.");
+            alert(result.message || "Customer status अपडेट नहीं हुआ।");
         }
     } catch (error) {
-        console.error("Deactivate Error:", error);
+        console.error("Status Update Error:", error);
         alert("Backend Server से connection नहीं हो पाया");
     }
 }
+
+async function deleteCustomer(id) {
+    const custObj = allCustomers.find(c => String(c.id) === String(id));
+    const custName = custObj && custObj.customer_name ? custObj.customer_name : ("#" + id);
+    const confirmDelete = confirm(`क्या आप वाकई Customer '${custName}' को हमेशा के लिए Delete करना चाहते हैं?`);
+    if (!confirmDelete) return;
+
+    try {
+        const response = await fetch(API_BASE_URL + "/customers/" + id, {
+            method: "DELETE"
+        });
+        const result = await response.json();
+        if (result.success) {
+            alert(result.message || "Customer सफलतापूर्वक डिलीट कर दिया गया।");
+            loadCustomers();
+        } else {
+            alert(result.message || "Customer डिलीट नहीं किया जा सका।");
+        }
+    } catch (error) {
+        console.error("Delete Customer Error:", error);
+        alert("Backend Server से connection नहीं हो पाया");
+    }
+}
+
+window.toggleCustomerStatus = toggleCustomerStatus;
+window.deleteCustomer = deleteCustomer;
 
 
 // ==========================================

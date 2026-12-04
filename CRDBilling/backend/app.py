@@ -6552,6 +6552,256 @@ def update_customer_status(customer_id):
         print("Update Customer Status Error:", e)
         return jsonify({"success": False, "message": "Unable to update customer status."}), 500
 
+
+@app.route("/customers/<int:customer_id>", methods=["DELETE", "OPTIONS"])
+def delete_customer_route(customer_id):
+    if request.method == "OPTIONS":
+        return "", 200
+
+    try:
+        g.cursor.execute(
+            "SELECT id, customer_name FROM customers WHERE id = %s LIMIT 1",
+            (customer_id,),
+        )
+        customer = g.cursor.fetchone()
+        if not customer:
+            return jsonify({"success": False, "message": "Customer नहीं मिला"}), 404
+
+        def _fmt_date(val):
+            norm = normalize_date_string(val)
+            if not norm or len(norm) != 10:
+                return norm or "-"
+            y, m, d = norm.split("-")
+            return f"{d}/{m}/{y}"
+
+        all_refs = []
+        used_parts = []
+
+        # 1. Sales Bills (Tax Invoices)
+        g.cursor.execute(
+            """
+            SELECT COUNT(*) AS cnt
+            FROM sales_invoices
+            WHERE customer_id = %s
+              AND (document_type IS NULL OR document_type != 'Quotation')
+            """,
+            (customer_id,),
+        )
+        bill_cnt = int((g.cursor.fetchone() or {}).get("cnt") or 0)
+        if bill_cnt > 0:
+            used_parts.append(f"{bill_cnt} Bill")
+            g.cursor.execute(
+                """
+                SELECT id, invoice_number, invoice_date, grand_total
+                FROM sales_invoices
+                WHERE customer_id = %s
+                  AND (document_type IS NULL OR document_type != 'Quotation')
+                ORDER BY invoice_date DESC, id DESC
+                LIMIT 3
+                """,
+                (customer_id,),
+            )
+            for row in g.cursor.fetchall():
+                d_str = normalize_date_string(row.get("invoice_date")) or "0000-00-00"
+                all_refs.append({
+                    "sort_date": d_str,
+                    "sort_id": int(row.get("id") or 0),
+                    "type": "Bill",
+                    "number": row.get("invoice_number") or f"INV-{row.get('id')}",
+                    "date": _fmt_date(row.get("invoice_date")),
+                    "amount": float(row.get("grand_total") or 0),
+                })
+
+        # 2. Quotations / Estimates
+        g.cursor.execute(
+            """
+            SELECT COUNT(*) AS cnt
+            FROM sales_invoices
+            WHERE customer_id = %s
+              AND document_type = 'Quotation'
+            """,
+            (customer_id,),
+        )
+        est_cnt = int((g.cursor.fetchone() or {}).get("cnt") or 0)
+        if est_cnt > 0:
+            used_parts.append(f"{est_cnt} Estimate")
+            g.cursor.execute(
+                """
+                SELECT id, invoice_number, invoice_date, grand_total
+                FROM sales_invoices
+                WHERE customer_id = %s
+                  AND document_type = 'Quotation'
+                ORDER BY invoice_date DESC, id DESC
+                LIMIT 3
+                """,
+                (customer_id,),
+            )
+            for row in g.cursor.fetchall():
+                d_str = normalize_date_string(row.get("invoice_date")) or "0000-00-00"
+                all_refs.append({
+                    "sort_date": d_str,
+                    "sort_id": int(row.get("id") or 0),
+                    "type": "Estimate",
+                    "number": row.get("invoice_number") or f"QTN-{row.get('id')}",
+                    "date": _fmt_date(row.get("invoice_date")),
+                    "amount": float(row.get("grand_total") or 0),
+                })
+
+        # 3. Services (Service Jobs)
+        srv_cnt = 0
+        try:
+            g.cursor.execute(
+                "SELECT COUNT(*) AS cnt FROM service_jobs WHERE customer_id = %s",
+                (customer_id,),
+            )
+            srv_cnt = int((g.cursor.fetchone() or {}).get("cnt") or 0)
+            if srv_cnt > 0:
+                used_parts.append(f"{srv_cnt} Service")
+                g.cursor.execute(
+                    """
+                    SELECT id, service_number, service_date, final_charges, estimated_charges
+                    FROM service_jobs
+                    WHERE customer_id = %s
+                    ORDER BY service_date DESC, id DESC
+                    LIMIT 3
+                    """,
+                    (customer_id,),
+                )
+                for row in g.cursor.fetchall():
+                    d_str = normalize_date_string(row.get("service_date")) or "0000-00-00"
+                    amt = float(row.get("final_charges") or row.get("estimated_charges") or 0)
+                    all_refs.append({
+                        "sort_date": d_str,
+                        "sort_id": int(row.get("id") or 0),
+                        "type": "Service",
+                        "number": row.get("service_number") or f"SRV-{row.get('id')}",
+                        "date": _fmt_date(row.get("service_date")),
+                        "amount": amt,
+                    })
+        except Exception as srv_err:
+            print("Check customer service usage skipped:", srv_err)
+
+        # 4. Direct Customer Payments / Sales Returns (prevent orphan ledger records)
+        pay_cnt = 0
+        ret_cnt = 0
+        try:
+            g.cursor.execute(
+                "SELECT COUNT(*) AS cnt FROM customer_payments WHERE customer_id = %s",
+                (customer_id,),
+            )
+            pay_cnt = int((g.cursor.fetchone() or {}).get("cnt") or 0)
+            if pay_cnt > 0 and not all_refs:
+                used_parts.append(f"{pay_cnt} Payment")
+                g.cursor.execute(
+                    """
+                    SELECT id, receipt_number, payment_date, amount
+                    FROM customer_payments
+                    WHERE customer_id = %s
+                    ORDER BY payment_date DESC, id DESC
+                    LIMIT 3
+                    """,
+                    (customer_id,),
+                )
+                for row in g.cursor.fetchall():
+                    d_str = normalize_date_string(row.get("payment_date")) or "0000-00-00"
+                    all_refs.append({
+                        "sort_date": d_str,
+                        "sort_id": int(row.get("id") or 0),
+                        "type": "Payment Receipt",
+                        "number": row.get("receipt_number") or f"RCP-{row.get('id')}",
+                        "date": _fmt_date(row.get("payment_date")),
+                        "amount": float(row.get("amount") or 0),
+                    })
+        except Exception:
+            pass
+
+        try:
+            g.cursor.execute(
+                "SELECT COUNT(*) AS cnt FROM sales_returns WHERE customer_id = %s",
+                (customer_id,),
+            )
+            ret_cnt = int((g.cursor.fetchone() or {}).get("cnt") or 0)
+            if ret_cnt > 0 and not all_refs:
+                used_parts.append(f"{ret_cnt} Sales Return")
+                g.cursor.execute(
+                    """
+                    SELECT id, return_number, return_date, total_refund_amount
+                    FROM sales_returns
+                    WHERE customer_id = %s
+                    ORDER BY return_date DESC, id DESC
+                    LIMIT 3
+                    """,
+                    (customer_id,),
+                )
+                for row in g.cursor.fetchall():
+                    d_str = normalize_date_string(row.get("return_date")) or "0000-00-00"
+                    all_refs.append({
+                        "sort_date": d_str,
+                        "sort_id": int(row.get("id") or 0),
+                        "type": "Sales Return",
+                        "number": row.get("return_number") or f"RET-{row.get('id')}",
+                        "date": _fmt_date(row.get("return_date")),
+                        "amount": float(row.get("total_refund_amount") or 0),
+                    })
+        except Exception:
+            pass
+
+        if all_refs or bill_cnt or est_cnt or srv_cnt or pay_cnt or ret_cnt:
+            all_refs.sort(key=lambda r: (r["sort_date"], r["sort_id"]), reverse=True)
+            last_3 = all_refs[:3]
+            total_used = bill_cnt + est_cnt + srv_cnt + (pay_cnt if (bill_cnt + est_cnt + srv_cnt == 0) else 0) + (ret_cnt if (bill_cnt + est_cnt + srv_cnt == 0) else 0)
+            ref_lines = [
+                f"{idx + 1}. {r['type']}: {r['number']} ({r['date']} - ₹ {r['amount']:,.2f})"
+                for idx, r in enumerate(last_3)
+            ]
+            summary_label = ", ".join(used_parts) if used_parts else f"{total_used} रिकॉर्ड"
+            heading = (
+                f"अंतिम 3 संदर्भ (कुल {total_used} में से):"
+                if total_used > 3
+                else "संदर्भ (References):"
+            )
+            return jsonify({
+                "success": False,
+                "message": (
+                    f"Customer '{customer['customer_name']}' को Delete नहीं किया जा सकता क्योंकि इनके नाम पर "
+                    f"{summary_label} मौजूद हैं।\n\n"
+                    f"{heading}\n"
+                    + "\n".join(ref_lines)
+                    + "\n\nपहले संबंधित बिल / एस्टीमेट / सर्विस हटाएं, फिर Delete करें।"
+                ),
+                "references": [
+                    {
+                        "type": r["type"],
+                        "number": r["number"],
+                        "date": r["date"],
+                        "amount": r["amount"],
+                    }
+                    for r in last_3
+                ],
+            }), 400
+
+        try:
+            g.cursor.execute(
+                "UPDATE product_serials SET customer_id = NULL WHERE customer_id = %s",
+                (customer_id,),
+            )
+        except Exception:
+            pass
+
+        g.cursor.execute("DELETE FROM customers WHERE id = %s", (customer_id,))
+        g.db.commit()
+        return jsonify({
+            "success": True,
+            "message": f"Customer '{customer['customer_name']}' सफलतापूर्वक डिलीट कर दिया गया।",
+        })
+    except Exception as e:
+        g.db.rollback()
+        print("Delete Customer Error:", e)
+        return jsonify({
+            "success": False,
+            "message": f"Customer डिलीट नहीं हुआ: {str(e)}",
+        }), 500
+
 # ==========================================
 # DASHBOARD CUSTOMER COUNT
 # ==========================================

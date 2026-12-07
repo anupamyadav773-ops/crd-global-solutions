@@ -14440,12 +14440,24 @@ def reports_inventory():
             sql += " AND p.category = %s "
             params.append(category)
 
-        if stock_status == "out_of_stock":
-            sql += " AND p.stock <= 0 "
-        elif stock_status == "low_stock":
-            sql += " AND p.stock > 0 AND p.stock <= p.min_stock "
-        elif stock_status == "in_stock":
-            sql += " AND p.stock > p.min_stock "
+        if stock_status == "none":
+            sql += " AND 1 = 0 "
+        elif stock_status:
+            requested_statuses = [
+                s.strip().lower()
+                for s in stock_status.split(",")
+                if s.strip().lower() in {"out_of_stock", "low_stock", "in_stock"}
+            ]
+            if requested_statuses and len(requested_statuses) < 3:
+                conds = []
+                if "out_of_stock" in requested_statuses:
+                    conds.append("p.stock <= 0")
+                if "low_stock" in requested_statuses:
+                    conds.append("(p.stock > 0 AND p.stock <= p.min_stock)")
+                if "in_stock" in requested_statuses:
+                    conds.append("p.stock > p.min_stock")
+                if conds:
+                    sql += " AND (" + " OR ".join(conds) + ") "
 
         sql += " ORDER BY p.stock ASC, p.product_name ASC "
 

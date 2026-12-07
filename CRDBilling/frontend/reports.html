@@ -5,7 +5,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CRD Global Solutions - Reports</title>
-    <link rel="stylesheet" href="reports.css?v=2.9" />
+    <link rel="stylesheet" href="reports.css?v=3.0" />
 </head>
 
 <body>
@@ -150,13 +150,21 @@
                     </div>
 
                     <div class="form-group hidden inventory-only">
-                        <label for="inventoryStockStatus">Stock Status (स्टॉक स्थिति)</label>
-                        <select id="inventoryStockStatus">
-                            <option value="">All Stock (सभी स्टॉक)</option>
-                            <option value="out_of_stock">🔴 Out of Stock (खत्म सामान - 0 Qty)</option>
-                            <option value="low_stock">⚠️ Low Stock (कम सामान - Low Stock)</option>
-                            <option value="in_stock">🟢 In Stock (उपलब्ध स्टॉक)</option>
-                        </select>
+                        <label>Stock Status (स्टॉक स्थिति - चेकबॉक्स चुनें)</label>
+                        <div id="inventoryStockStatus" class="stock-status-checkbox-group">
+                            <label class="stock-check-pill stock-check-out">
+                                <input type="checkbox" class="inv-stock-check" value="out_of_stock" checked>
+                                <span>🔴 Out of Stock (0 Qty)</span>
+                            </label>
+                            <label class="stock-check-pill stock-check-low">
+                                <input type="checkbox" class="inv-stock-check" value="low_stock" checked>
+                                <span>⚠️ Low Stock</span>
+                            </label>
+                            <label class="stock-check-pill stock-check-in">
+                                <input type="checkbox" class="inv-stock-check" value="in_stock" checked>
+                                <span>🟢 In Stock</span>
+                            </label>
+                        </div>
                     </div>
 
                     <div class="form-group hidden inventory-only">
@@ -531,7 +539,7 @@
 
     <script src="config.js?v=2.6"></script>
     <script src="auth.js?v=2.9"></script>
-    <script src="reports.js?v=3.1"></script>
+    <script src="reports.js?v=3.2"></script>
 </body>
 
 </html>

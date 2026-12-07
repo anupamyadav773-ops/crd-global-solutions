@@ -1470,3 +1470,54 @@ tbody tr:hover {
     border-top: 2px solid #0f172a;
     font-weight: 700;
 }
+
+.stock-status-checkbox-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    padding: 4px 0;
+}
+
+.stock-check-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 12px;
+    border-radius: 8px;
+    border: 1.5px solid #cbd5e1;
+    background: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+    color: #1e293b;
+    cursor: pointer;
+    user-select: none;
+    transition: all 0.15s ease;
+}
+
+.stock-check-pill input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    accent-color: #ff6600;
+    cursor: pointer;
+    margin: 0;
+    padding: 0;
+}
+
+.stock-check-out:has(input:checked) {
+    background: #fef2f2;
+    border-color: #fca5a5;
+    color: #b91c1c;
+}
+
+.stock-check-low:has(input:checked) {
+    background: #fffbeb;
+    border-color: #fcd34d;
+    color: #b45309;
+}
+
+.stock-check-in:has(input:checked) {
+    background: #f0fdf4;
+    border-color: #86efac;
+    color: #15803d;
+}

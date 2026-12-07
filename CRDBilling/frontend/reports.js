@@ -253,6 +253,30 @@ function escapeHtml(value) {
     return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#039;');
 }
 
+function getSelectedInventoryStockStatusParam() {
+    const boxes = Array.from(document.querySelectorAll('.inv-stock-check'));
+    if (boxes.length === 0) {
+        return selectors.inventoryStockStatus && selectors.inventoryStockStatus.value ? selectors.inventoryStockStatus.value : '';
+    }
+    const checked = boxes.filter((b) => b.checked).map((b) => b.value);
+    if (checked.length === 0) return 'none';
+    if (checked.length === boxes.length) return '';
+    return checked.join(',');
+}
+
+function getSelectedInventoryStockLabels() {
+    const labelMap = {
+        out_of_stock: 'Out of Stock',
+        low_stock: 'Low Stock',
+        in_stock: 'In Stock'
+    };
+    const boxes = Array.from(document.querySelectorAll('.inv-stock-check'));
+    const checked = boxes.filter((b) => b.checked).map((b) => labelMap[b.value] || b.value);
+    if (checked.length === 0) return 'None Selected';
+    if (checked.length === boxes.length) return 'All Stock';
+    return checked.join(', ');
+}
+
 function updateFilterVisibility() {
     const isValuation = reportState.active === 'valuation';
     const presetsBar = document.getElementById('valuationPresetsBar');
@@ -507,8 +531,9 @@ async function loadReport(type) {
         }
     }
     if (type === 'inventory') {
-        if (selectors.inventoryStockStatus && selectors.inventoryStockStatus.value) {
-            params.set('stock_status', selectors.inventoryStockStatus.value);
+        const invStockParam = getSelectedInventoryStockStatusParam();
+        if (invStockParam) {
+            params.set('stock_status', invStockParam);
         }
         if (selectors.inventoryCategoryFilter && selectors.inventoryCategoryFilter.value) {
             params.set('category', selectors.inventoryCategoryFilter.value);
@@ -628,7 +653,9 @@ function resetFilters() {
     selectors.customerFilter.value = '';
     selectors.supplierFilter.value = '';
     selectors.categoryFilter.value = '';
-    if (selectors.inventoryStockStatus) selectors.inventoryStockStatus.value = '';
+    document.querySelectorAll('.inv-stock-check').forEach((cb) => {
+        cb.checked = true;
+    });
     if (selectors.inventoryCategoryFilter) selectors.inventoryCategoryFilter.value = '';
     selectors.paymentStatusFilter.value = '';
     selectors.paymentMethodFilter.value = '';
@@ -659,8 +686,9 @@ async function exportReport(format) {
         }
     }
     if (type === 'inventory') {
-        if (selectors.inventoryStockStatus && selectors.inventoryStockStatus.value) {
-            params.set('stock_status', selectors.inventoryStockStatus.value);
+        const invStockParam = getSelectedInventoryStockStatusParam();
+        if (invStockParam) {
+            params.set('stock_status', invStockParam);
         }
         if (selectors.inventoryCategoryFilter && selectors.inventoryCategoryFilter.value) {
             params.set('category', selectors.inventoryCategoryFilter.value);
@@ -722,12 +750,17 @@ function updatePrintReportHeader() {
         if (subEl) subEl.textContent = (cfg && cfg.title) ? cfg.title : (selectors.reportTitle ? selectors.reportTitle.textContent : 'Business Report');
 
         if (rangeEl) {
-            const fromV = selectors.fromDate && selectors.fromDate.value ? formatDate(selectors.fromDate.value) : '';
-            const toV = selectors.toDate && selectors.toDate.value ? formatDate(selectors.toDate.value) : '';
-            if (fromV && toV) rangeEl.textContent = `Period: ${fromV} to ${toV}`;
-            else if (fromV) rangeEl.textContent = `From: ${fromV}`;
-            else if (toV) rangeEl.textContent = `Up to: ${toV}`;
-            else rangeEl.textContent = 'Period: All Records';
+            if (reportState.active === 'inventory') {
+                const catVal = selectors.inventoryCategoryFilter && selectors.inventoryCategoryFilter.value ? selectors.inventoryCategoryFilter.value : 'All Categories';
+                rangeEl.textContent = `Stock Status: ${getSelectedInventoryStockLabels()} | Category: ${catVal}`;
+            } else {
+                const fromV = selectors.fromDate && selectors.fromDate.value ? formatDate(selectors.fromDate.value) : '';
+                const toV = selectors.toDate && selectors.toDate.value ? formatDate(selectors.toDate.value) : '';
+                if (fromV && toV) rangeEl.textContent = `Period: ${fromV} to ${toV}`;
+                else if (fromV) rangeEl.textContent = `From: ${fromV}`;
+                else if (toV) rangeEl.textContent = `Up to: ${toV}`;
+                else rangeEl.textContent = 'Period: All Records';
+            }
         }
         if (genEl) {
             genEl.textContent = `Printed: ${new Date().toLocaleString('en-IN')}`;
@@ -762,11 +795,11 @@ async function init() {
     selectors.exportCsvBtn.addEventListener('click', () => exportReport('csv'));
     selectors.exportExcelBtn.addEventListener('click', () => exportReport('xlsx'));
 
-    if (selectors.inventoryStockStatus) {
-        selectors.inventoryStockStatus.addEventListener('change', () => {
+    document.querySelectorAll('.inv-stock-check').forEach((cb) => {
+        cb.addEventListener('change', () => {
             if (reportState.active === 'inventory') loadReport('inventory');
         });
-    }
+    });
     if (selectors.inventoryCategoryFilter) {
         selectors.inventoryCategoryFilter.addEventListener('change', () => {
             if (reportState.active === 'inventory') loadReport('inventory');

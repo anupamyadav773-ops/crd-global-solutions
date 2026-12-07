@@ -708,13 +708,44 @@ async function exportReport(format) {
     }
 }
 
+function updatePrintReportHeader() {
+    try {
+        const companyEl = document.getElementById('printCompanyName');
+        const subEl = document.getElementById('printReportSubtitle');
+        const rangeEl = document.getElementById('printDateRange');
+        const genEl = document.getElementById('printGeneratedAt');
+
+        const biz = (typeof window.getCompanySettings === 'function' ? window.getCompanySettings() : null) || {};
+        if (companyEl) companyEl.textContent = biz.company_name || biz.business_name || 'CRD Global Solutions';
+
+        const cfg = reportConfig[reportState.active];
+        if (subEl) subEl.textContent = (cfg && cfg.title) ? cfg.title : (selectors.reportTitle ? selectors.reportTitle.textContent : 'Business Report');
+
+        if (rangeEl) {
+            const fromV = selectors.fromDate && selectors.fromDate.value ? formatDate(selectors.fromDate.value) : '';
+            const toV = selectors.toDate && selectors.toDate.value ? formatDate(selectors.toDate.value) : '';
+            if (fromV && toV) rangeEl.textContent = `Period: ${fromV} to ${toV}`;
+            else if (fromV) rangeEl.textContent = `From: ${fromV}`;
+            else if (toV) rangeEl.textContent = `Up to: ${toV}`;
+            else rangeEl.textContent = 'Period: All Records';
+        }
+        if (genEl) {
+            genEl.textContent = `Printed: ${new Date().toLocaleString('en-IN')}`;
+        }
+    } catch (e) {}
+}
+
+window.addEventListener('beforeprint', updatePrintReportHeader);
+
 function printReport() {
-    document.body.classList.remove('print-inventory', 'print-service');
+    updatePrintReportHeader();
+    document.body.classList.remove('print-inventory', 'print-service', 'print-fast-moving');
     document.body.classList.toggle('print-service', reportState.active === 'services');
     document.body.classList.toggle('print-inventory', reportState.active === 'inventory');
+    document.body.classList.toggle('print-fast-moving', reportState.active === 'fast-moving');
     window.print();
     setTimeout(() => {
-        document.body.classList.remove('print-inventory', 'print-service');
+        document.body.classList.remove('print-inventory', 'print-service', 'print-fast-moving');
     }, 500);
 }
 

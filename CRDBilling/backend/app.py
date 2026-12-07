@@ -7029,6 +7029,9 @@ def get_expense(expense_id):
                     "message": "This expense has been deleted and is not available to this user."
                 }), 403
 
+        expense["expense_date"] = normalize_date_string(expense.get("expense_date"))
+        expense["amount"] = float(expense.get("amount") or 0)
+
         return jsonify({
             "success": True,
             "expense": expense

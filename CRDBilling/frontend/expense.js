@@ -53,6 +53,31 @@ const urlParams = new URLSearchParams(window.location.search);
 const expenseId = urlParams.get("id");
 const mode = urlParams.get("mode");
 
+function getTodayLocalDate() {
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, "0");
+    const dd = String(now.getDate()).padStart(2, "0");
+    return `${yyyy}-${mm}-${dd}`;
+}
+
+function normalizeDateForInput(val) {
+    if (!val) return "";
+    const str = String(val).trim();
+    const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) {
+        return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+    }
+    const parsed = new Date(str);
+    if (!Number.isNaN(parsed.getTime())) {
+        const yyyy = parsed.getUTCFullYear();
+        const mm = String(parsed.getUTCMonth() + 1).padStart(2, "0");
+        const dd = String(parsed.getUTCDate()).padStart(2, "0");
+        return `${yyyy}-${mm}-${dd}`;
+    }
+    return "";
+}
+
 if (expenseId) {
     pageTitle.textContent = mode === "view" ? "View Expense" : "Edit Expense";
     pageSubtitle.textContent = mode === "view" ? "Expense details" : "Update expense information";
@@ -61,6 +86,11 @@ if (expenseId) {
 
     if (mode === "view") {
         disableForm();
+    }
+} else {
+    const expDateEl = document.getElementById("expense_date");
+    if (expDateEl && !expDateEl.value) {
+        expDateEl.value = getTodayLocalDate();
     }
 }
 
@@ -86,7 +116,7 @@ async function loadExpense(id) {
 
         const expense = result.expense;
         document.getElementById("expense_number").value = expense.expense_number || "";
-        document.getElementById("expense_date").value = expense.expense_date ? expense.expense_date.slice(0, 10) : "";
+        document.getElementById("expense_date").value = normalizeDateForInput(expense.expense_date);
         document.getElementById("category").value = expense.category || "";
         document.getElementById("description").value = expense.description || "";
         document.getElementById("amount").value = expense.amount || 0;

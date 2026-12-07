@@ -55,11 +55,33 @@ function getStatusClass(status) {
     return (status || "Paid").toLowerCase() === "pending" ? "status-pending" : "status-paid";
 }
 
+function normalizeDateIso(val) {
+    if (!val) return "";
+    const str = String(val).trim();
+    const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+    const parsed = new Date(str);
+    if (!Number.isNaN(parsed.getTime())) {
+        const yyyy = parsed.getUTCFullYear();
+        const mm = String(parsed.getUTCMonth() + 1).padStart(2, "0");
+        const dd = String(parsed.getUTCDate()).padStart(2, "0");
+        return `${yyyy}-${mm}-${dd}`;
+    }
+    return "";
+}
+
+function formatDateDisplay(val) {
+    const iso = normalizeDateIso(val);
+    if (!iso) return "-";
+    const [y, m, d] = iso.split("-");
+    return `${d}/${m}/${y}`;
+}
+
 function getTodaySummary(expenses) {
-    const today = new Date();
-    const todayStr = today.toISOString().slice(0, 10);
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     return expenses.reduce((sum, item) => {
-        if ((item.expense_date || "").slice(0, 10) === todayStr) {
+        if (normalizeDateIso(item.expense_date) === todayStr) {
             return sum + Number(item.amount || 0);
         }
         return sum;
@@ -123,10 +145,10 @@ function displayExpenses(expenses) {
 
         row.innerHTML = `
             <td>${escapeHtml(expense.expense_number || "-")}</td>
-            <td>${escapeHtml(expense.expense_date ? expense.expense_date.slice(0, 10) : "-")}</td>
-            <td>${escapeHtml(expense.category || "-")}</td>
-            <td>${escapeHtml(expense.description || "-")}</td>
-            <td>${escapeHtml(expense.paid_to || "-")}</td>
+            <td>${escapeHtml(formatDateDisplay(expense.expense_date))}</td>
+            <td class="cat-cell">${escapeHtml(expense.category || "-")}</td>
+            <td class="desc-cell">${escapeHtml(expense.description || "-")}</td>
+            <td class="paid-to-cell">${escapeHtml(expense.paid_to || "-")}</td>
             <td>${escapeHtml(expense.payment_method || "-")}</td>
             <td>${escapeHtml(formatCurrency(expense.amount))}</td>
             <td>

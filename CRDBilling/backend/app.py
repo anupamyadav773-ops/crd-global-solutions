@@ -6968,6 +6968,9 @@ def get_expenses():
 
         g.cursor.execute(sql, tuple(params))
         expenses = g.cursor.fetchall()
+        for item in expenses:
+            item["expense_date"] = normalize_date_string(item.get("expense_date"))
+            item["amount"] = float(item.get("amount") or 0)
 
         total_amount = sum(float(item["amount"] or 0) for item in expenses)
 

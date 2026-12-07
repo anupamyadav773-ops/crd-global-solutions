@@ -219,7 +219,6 @@ body {
 table {
     width: 100%;
     border-collapse: collapse;
-    min-width: 1100px;
 }
 
 thead {
@@ -228,18 +227,41 @@ thead {
 }
 
 th {
-    padding: 15px 12px;
+    padding: 12px 10px;
     text-align: left;
-    font-size: 14px;
+    font-size: 13px;
     white-space: nowrap;
 }
 
 td {
-    padding: 14px 12px;
+    padding: 11px 10px;
     border-bottom: 1px solid #eee;
-    font-size: 14px;
+    font-size: 13px;
     white-space: nowrap;
+    vertical-align: top;
     color: #444;
+}
+
+td.desc-cell {
+    white-space: normal;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    min-width: 180px;
+    max-width: 300px;
+    line-height: 1.4;
+}
+
+td.paid-to-cell {
+    white-space: normal;
+    word-break: break-word;
+    max-width: 140px;
+    line-height: 1.35;
+}
+
+td.cat-cell {
+    white-space: normal;
+    max-width: 120px;
+    line-height: 1.35;
 }
 
 tbody tr:hover {

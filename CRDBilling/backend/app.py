@@ -3265,6 +3265,50 @@ def compute_invoice_cogs_map(invoice_ids):
     return {int(inv_id): round(cost_by_invoice.get(int(inv_id), 0.0), 2) for inv_id in invoice_ids}
 
 
+def get_average_purchase_cost_map(product_ids):
+    """Return {product_id: weighted_avg_base_unit_cost} across all purchase_invoice_items."""
+    pids = sorted({int(pid) for pid in (product_ids or []) if pid})
+    if not pids:
+        return {}
+    placeholders = ", ".join(["%s"] * len(pids))
+    g.cursor.execute(
+        f"""
+        SELECT
+            pii.product_id,
+            pii.line_total,
+            pii.rate,
+            pii.conversion_factor,
+            COALESCE(NULLIF(pii.base_quantity, 0), NULLIF(pii.quantity, 0), 1) AS base_qty
+        FROM purchase_invoice_items pii
+        INNER JOIN purchase_invoices pi ON pi.id = pii.purchase_invoice_id
+        WHERE pii.product_id IN ({placeholders})
+          AND (pii.rate > 0 OR pii.line_total > 0)
+        """,
+        tuple(pids),
+    )
+    total_cost_by_pid = defaultdict(float)
+    total_qty_by_pid = defaultdict(float)
+    for pr in g.cursor.fetchall():
+        pid = int(pr["product_id"])
+        line_tot = float(pr.get("line_total") or 0)
+        base_qty = float(pr.get("base_qty") or 1)
+        if base_qty <= 0:
+            continue
+        if line_tot > 0:
+            line_cost = line_tot
+        else:
+            conv = float(pr.get("conversion_factor") or 1) or 1.0
+            line_cost = (float(pr.get("rate") or 0) / conv) * base_qty
+        total_cost_by_pid[pid] += line_cost
+        total_qty_by_pid[pid] += base_qty
+
+    avg_map = {}
+    for pid, qty_sum in total_qty_by_pid.items():
+        if qty_sum > 0:
+            avg_map[pid] = total_cost_by_pid[pid] / qty_sum
+    return avg_map
+
+
 def get_latest_purchase_cost_map(product_ids):
     """Return {product_id: latest_base_unit_cost} from purchase_invoice_items ordered by purchase_date DESC, id DESC."""
     pids = sorted({int(pid) for pid in (product_ids or []) if pid})
@@ -3303,12 +3347,12 @@ def get_latest_purchase_cost_map(product_ids):
 
 
 def sync_products_purchase_price_from_purchases(product_ids):
-    """Auto-update products.purchase_price & secondary_purchase_price from latest purchase entries."""
+    """Auto-update products.purchase_price & secondary_purchase_price using weighted average across all purchases."""
     pids = sorted({int(pid) for pid in (product_ids or []) if pid})
     if not pids:
         return
 
-    latest_cost_map = get_latest_purchase_cost_map(pids)
+    avg_cost_map = get_average_purchase_cost_map(pids)
     placeholders = ", ".join(["%s"] * len(pids))
     g.cursor.execute(
         f"""
@@ -3322,7 +3366,7 @@ def sync_products_purchase_price_from_purchases(product_ids):
         if str(prod.get("item_type") or "Product").strip() == "Service":
             continue
         pid = int(prod["id"])
-        cost_per_base = float(latest_cost_map.get(pid, 0.0) or 0.0)
+        cost_per_base = float(avg_cost_map.get(pid, 0.0) or 0.0)
         u1 = (prod.get("unit") or "Piece").strip()
         u2 = (prod.get("secondary_unit") or "").strip()
         crate = float(prod.get("conversion_rate") or 1)
@@ -3346,14 +3390,20 @@ def sync_products_purchase_price_from_purchases(product_ids):
 
 
 def get_effective_product_base_cost_map(product_rows):
-    """Return {product_id: effective_base_unit_cost} using secondary/primary purchase_price with fallback to latest purchase."""
+    """Return {product_id: effective_base_unit_cost} using weighted average purchase cost with fallback to product prices."""
     if not product_rows:
         return {}
 
+    pids = [int(prod["id"]) for prod in product_rows]
+    avg_map = get_average_purchase_cost_map(pids)
+
     cost_map = {}
-    missing_pids = []
     for prod in product_rows:
         pid = int(prod["id"])
+        if avg_map.get(pid, 0.0) > 0:
+            cost_map[pid] = avg_map[pid]
+            continue
+
         u1 = (prod.get("unit") or "Piece").strip()
         u2 = (prod.get("secondary_unit") or "").strip()
         crate = float(prod.get("conversion_rate") or 1)
@@ -3366,14 +3416,6 @@ def get_effective_product_base_cost_map(product_rows):
             unit_cost = pp
 
         cost_map[pid] = unit_cost
-        if unit_cost <= 0:
-            missing_pids.append(pid)
-
-    if missing_pids:
-        latest_map = get_latest_purchase_cost_map(missing_pids)
-        for pid in missing_pids:
-            if latest_map.get(pid, 0.0) > 0:
-                cost_map[pid] = latest_map[pid]
 
     return cost_map
 

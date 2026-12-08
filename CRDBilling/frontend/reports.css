@@ -1321,7 +1321,99 @@ tbody tr:hover {
 }
 
 .val-modal-box.wide {
-    max-width: 820px;
+    max-width: 1050px;
+}
+
+#valPassbookModal .val-modal-box {
+    max-width: 1280px;
+    width: 96vw;
+    max-height: 92vh;
+}
+
+.val-passbook-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+    gap: 12px;
+    margin-bottom: 14px;
+    background: #f8fafc;
+    padding: 12px 16px;
+    border-radius: 8px;
+    border: 1px solid #e2e8f0;
+}
+
+.val-passbook-stat-item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.val-passbook-stat-label {
+    font-size: 12px;
+    color: #475569;
+    font-weight: 600;
+}
+
+.val-passbook-stat-value {
+    font-size: 15px;
+    font-weight: 800;
+    white-space: nowrap;
+}
+
+#valPassbookModal .val-table-wrap {
+    max-height: calc(92vh - 235px);
+    overflow-y: auto;
+    overflow-x: auto;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+}
+
+#valPassbookModal .val-breakdown-table th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding: 10px 10px;
+    font-size: 12.5px;
+}
+
+#valPassbookModal .val-breakdown-table td {
+    padding: 9px 10px;
+    font-size: 13px;
+    vertical-align: top;
+}
+
+#valPassbookModal .val-breakdown-table th:nth-child(1),
+#valPassbookModal .val-breakdown-table td:nth-child(1) {
+    width: 96px;
+    white-space: nowrap;
+}
+
+#valPassbookModal .val-breakdown-table th:nth-child(2),
+#valPassbookModal .val-breakdown-table td:nth-child(2) {
+    width: 125px;
+    white-space: normal;
+}
+
+#valPassbookModal .val-breakdown-table th:nth-child(3),
+#valPassbookModal .val-breakdown-table td:nth-child(3) {
+    white-space: normal;
+    word-break: break-word;
+    min-width: 240px;
+}
+
+#valPassbookModal .val-breakdown-table th:nth-child(4),
+#valPassbookModal .val-breakdown-table th:nth-child(5),
+#valPassbookModal .val-breakdown-table th:nth-child(6) {
+    white-space: normal;
+    text-align: right;
+    min-width: 125px;
+}
+
+#valPassbookModal .val-breakdown-table td:nth-child(4),
+#valPassbookModal .val-breakdown-table td:nth-child(5),
+#valPassbookModal .val-breakdown-table td:nth-child(6) {
+    width: 140px;
+    white-space: nowrap;
+    text-align: right;
 }
 
 .val-modal-head {

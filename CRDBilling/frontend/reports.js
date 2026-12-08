@@ -1322,10 +1322,10 @@ async function openValPassbookModal(accountId, accountName) {
 
         if (statsBar) {
             statsBar.innerHTML = `
-                <div><strong>प्रारंभिक शेष (Opening):</strong> ₹ ${opening.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
-                <div><strong>कुल जमा (Inflow):</strong> <span style="color:#16a34a; font-weight:700;">+₹ ${totalIn.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>
-                <div><strong>कुल निकासी (Outflow):</strong> <span style="color:#dc2626; font-weight:700;">-₹ ${totalOut.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>
-                <div><strong>वर्तमान शेष (Balance):</strong> <span style="color:#0f172a; font-weight:800; font-size:14.5px;">₹ ${currentBal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>
+                <div class="val-passbook-stat-item"><span class="val-passbook-stat-label">प्रारंभिक शेष (Opening)</span><span class="val-passbook-stat-value" style="color:#0f172a;">₹ ${opening.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+                <div class="val-passbook-stat-item"><span class="val-passbook-stat-label">कुल जमा (Inflow)</span><span class="val-passbook-stat-value" style="color:#16a34a;">+₹ ${totalIn.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+                <div class="val-passbook-stat-item"><span class="val-passbook-stat-label">कुल निकासी (Outflow)</span><span class="val-passbook-stat-value" style="color:#dc2626;">-₹ ${totalOut.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+                <div class="val-passbook-stat-item"><span class="val-passbook-stat-label">वर्तमान शेष (Balance)</span><span class="val-passbook-stat-value" style="color:#0f172a; font-size:15.5px;">₹ ${currentBal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
             `;
         }
 
@@ -1344,9 +1344,9 @@ async function openValPassbookModal(accountId, accountName) {
                     <td style="white-space: nowrap;">${formatDate(e.date)}</td>
                     <td style="font-weight: 600;">${escapeHtml(e.type)}</td>
                     <td style="font-size: 13px; color: #334155;">${escapeHtml(((e.particulars || e.description || '').trim() && (e.ref_no || e.reference || '').trim() && !(e.particulars || e.description || '').includes((e.ref_no || e.reference || '').trim()) && (e.ref_no || e.reference || '').trim() !== 'OPEN-BAL') ? `[${(e.ref_no || e.reference || '').trim()}] ${(e.particulars || e.description || '').trim()}` : ((e.particulars || e.description || e.ref_no || e.reference || '').trim() || '-'))}</td>
-                    <td style="text-align: right; color: #16a34a; font-weight: 600;">${inAmt > 0 ? '+₹ ' + inAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-'}</td>
-                    <td style="text-align: right; color: #dc2626; font-weight: 600;">${outAmt > 0 ? '-₹ ' + outAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-'}</td>
-                    <td style="text-align: right; font-weight: 700; color: #0f172a;">₹ ${runBal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                    <td style="text-align: right; color: #16a34a; font-weight: 600; white-space: nowrap;">${inAmt > 0 ? '+₹ ' + inAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-'}</td>
+                    <td style="text-align: right; color: #dc2626; font-weight: 600; white-space: nowrap;">${outAmt > 0 ? '-₹ ' + outAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-'}</td>
+                    <td style="text-align: right; font-weight: 700; color: #0f172a; white-space: nowrap;">₹ ${runBal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                 </tr>
             `;
         }).join('');

@@ -2409,6 +2409,7 @@ def _calculate_account_financials(acc_dict, from_date=None, to_date=None):
         FROM sales_invoices si
         WHERE si.payment_method IN ({placeholders})
           AND si.paid_amount > 0
+          AND COALESCE(si.document_type, 'Invoice') != 'Quotation'
     """
     sales_params = list(matching_names)
     if to_date:
@@ -2442,6 +2443,7 @@ def _calculate_account_financials(acc_dict, from_date=None, to_date=None):
         FROM sales_invoices si
         WHERE si.payment_method = 'Split'
           AND si.paid_amount > 0
+          AND COALESCE(si.document_type, 'Invoice') != 'Quotation'
     """
     split_sales_params = []
     if to_date:
@@ -2464,8 +2466,9 @@ def _calculate_account_financials(acc_dict, from_date=None, to_date=None):
     # 2. Customer Payments Inflows
     cp_sql = f"""
         SELECT COALESCE(SUM(amount), 0) AS total_cp
-        FROM customer_payments
-        WHERE payment_method IN ({placeholders})
+        FROM customer_payments cp
+        WHERE cp.payment_method IN ({placeholders})
+          AND (cp.invoice_id IS NULL OR EXISTS (SELECT 1 FROM sales_invoices si WHERE si.id = cp.invoice_id AND COALESCE(si.document_type, 'Invoice') != 'Quotation'))
     """
     cp_params = list(matching_names)
     if from_date:
@@ -2518,7 +2521,7 @@ def _calculate_account_financials(acc_dict, from_date=None, to_date=None):
         SELECT COALESCE(SUM(amount), 0) AS total_exp
         FROM expenses
         WHERE payment_method IN ({placeholders})
-          AND status <> 'Deleted'
+          AND COALESCE(status, 'Paid') <> 'Deleted'
     """
     exp_params = list(matching_names)
     if from_date:
@@ -2558,15 +2561,17 @@ def _calculate_account_financials(acc_dict, from_date=None, to_date=None):
         FROM sales_invoices si
         WHERE si.payment_method IN ({placeholders})
           AND si.paid_amount > 0
+          AND COALESCE(si.document_type, 'Invoice') != 'Quotation'
           {f"AND DATE(si.invoice_date) <= '{to_date}'" if to_date else ""}
     """, tuple(matching_names))
     all_time_sales_inflow = sum(max(0.0, float(r["paid_amount"] or 0) - float(r["cp_total"] or 0)) for r in g.cursor.fetchall())
 
     # All-time customer payments
     g.cursor.execute(f"""
-        SELECT COALESCE(SUM(amount), 0) AS val FROM customer_payments 
-        WHERE payment_method IN ({placeholders})
-        {f"AND DATE(payment_date) <= '{to_date}'" if to_date else ""}
+        SELECT COALESCE(SUM(cp.amount), 0) AS val FROM customer_payments cp
+        WHERE cp.payment_method IN ({placeholders})
+          AND (cp.invoice_id IS NULL OR EXISTS (SELECT 1 FROM sales_invoices si WHERE si.id = cp.invoice_id AND COALESCE(si.document_type, 'Invoice') != 'Quotation'))
+        {f"AND DATE(cp.payment_date) <= '{to_date}'" if to_date else ""}
     """, tuple(matching_names))
     all_time_cp = float(g.cursor.fetchone()["val"] or 0)
 
@@ -2591,7 +2596,7 @@ def _calculate_account_financials(acc_dict, from_date=None, to_date=None):
     # All-time expenses
     g.cursor.execute(f"""
         SELECT COALESCE(SUM(amount), 0) AS val FROM expenses 
-        WHERE payment_method IN ({placeholders}) AND status <> 'Deleted'
+        WHERE payment_method IN ({placeholders}) AND COALESCE(status, 'Paid') <> 'Deleted'
         {f"AND DATE(expense_date) <= '{to_date}'" if to_date else ""}
     """, tuple(matching_names))
     all_time_exp = float(g.cursor.fetchone()["val"] or 0)
@@ -2830,17 +2835,7 @@ def get_account_statement(account_id):
 
         entries = []
 
-        # 1. Opening Balance entry
-        entries.append({
-            "date": str(acc.get("created_at") or "2026-01-01")[:10],
-            "type": "Opening Balance",
-            "ref_no": "OPEN-BAL",
-            "particulars": "प्रारंभिक शेष (Opening Balance)",
-            "inflow": opening_bal if opening_bal > 0 else 0.0,
-            "outflow": abs(opening_bal) if opening_bal < 0 else 0.0
-        })
-
-        # 2. Sales Invoices
+        # 1. Sales Invoices
         g.cursor.execute(f"""
             SELECT 
                 si.id,
@@ -2853,16 +2848,20 @@ def get_account_statement(account_id):
             LEFT JOIN customers c ON c.id = si.customer_id
             WHERE si.payment_method IN ({placeholders})
               AND si.paid_amount > 0
+              AND COALESCE(si.document_type, 'Invoice') != 'Quotation'
             ORDER BY si.invoice_date ASC, si.id ASC
         """, tuple(matching_names))
         for r in g.cursor.fetchall():
             init_paid = max(0.0, float(r["paid_amount"] or 0) - float(r["cp_total"] or 0))
             if init_paid > 0:
+                part = f"बिक्री बिल: {r['customer_name']}"
                 entries.append({
                     "date": str(r["invoice_date"])[:10],
                     "type": "Sale Invoice",
                     "ref_no": r["invoice_number"],
-                    "particulars": f"बिक्री बिल: {r['customer_name']}",
+                    "reference": r["invoice_number"],
+                    "particulars": part,
+                    "description": f"{r['invoice_number']} — {part}",
                     "inflow": init_paid,
                     "outflow": 0.0
                 })
@@ -2884,16 +2883,20 @@ def get_account_statement(account_id):
             LEFT JOIN customers c ON c.id = si.customer_id
             WHERE si.payment_method = 'Split'
               AND si.paid_amount > 0
+              AND COALESCE(si.document_type, 'Invoice') != 'Quotation'
             ORDER BY si.invoice_date ASC, si.id ASC
         """)
         for r in g.cursor.fetchall():
             allocated = _extract_account_split_amount(r, matching_names, acc_type, is_def)
             if allocated > 0:
+                part = f"बिक्री बिल (स्प्लिट भुगतान): {r['customer_name']}"
                 entries.append({
                     "date": str(r["invoice_date"])[:10],
                     "type": "Sale Invoice (Split)",
                     "ref_no": r["invoice_number"],
-                    "particulars": f"बिक्री बिल (स्प्लिट भुगतान): {r['customer_name']}",
+                    "reference": r["invoice_number"],
+                    "particulars": part,
+                    "description": f"{r['invoice_number']} — {part}",
                     "inflow": allocated,
                     "outflow": 0.0
                 })
@@ -2905,18 +2908,25 @@ def get_account_statement(account_id):
                 cp.payment_date,
                 cp.amount,
                 cp.notes,
+                si.invoice_number AS linked_invoice_number,
                 COALESCE(c.customer_name, 'Customer') AS customer_name
             FROM customer_payments cp
             LEFT JOIN customers c ON c.id = cp.customer_id
+            LEFT JOIN sales_invoices si ON si.id = cp.invoice_id
             WHERE cp.payment_method IN ({placeholders})
+              AND (cp.invoice_id IS NULL OR (si.id IS NOT NULL AND COALESCE(si.document_type, 'Invoice') != 'Quotation'))
             ORDER BY cp.payment_date ASC, cp.id ASC
         """, tuple(matching_names))
         for r in g.cursor.fetchall():
+            inv_tag = f" [Bill: {r['linked_invoice_number']}]" if r.get("linked_invoice_number") else ""
+            part = f"ग्राहक रसीद: {r['customer_name']}{inv_tag}" + (f" ({r['notes']})" if r.get('notes') else "")
             entries.append({
                 "date": str(r["payment_date"])[:10],
                 "type": "Customer Payment",
                 "ref_no": r["receipt_number"],
-                "particulars": f"ग्राहक रसीद: {r['customer_name']}" + (f" ({r['notes']})" if r.get('notes') else ""),
+                "reference": r["receipt_number"],
+                "particulars": part,
+                "description": f"{r['receipt_number']} — {part}",
                 "inflow": float(r["amount"] or 0),
                 "outflow": 0.0
             })
@@ -2935,11 +2945,14 @@ def get_account_statement(account_id):
             ORDER BY pi.purchase_date ASC, pi.id ASC
         """, tuple(matching_names))
         for r in g.cursor.fetchall():
+            part = f"क्रय भुगतान: {r['supplier_name']}"
             entries.append({
                 "date": str(r["purchase_date"])[:10],
                 "type": "Purchase Paid",
                 "ref_no": r["purchase_number"],
-                "particulars": f"क्रय भुगतान: {r['supplier_name']}",
+                "reference": r["purchase_number"],
+                "particulars": part,
+                "description": f"{r['purchase_number']} — {part}",
                 "inflow": 0.0,
                 "outflow": float(r["grand_total"] or 0)
             })
@@ -2947,6 +2960,7 @@ def get_account_statement(account_id):
         # 5. Expenses Outflow
         g.cursor.execute(f"""
             SELECT 
+                e.id,
                 e.expense_number,
                 e.expense_date,
                 e.amount,
@@ -2955,15 +2969,19 @@ def get_account_statement(account_id):
                 e.paid_to
             FROM expenses e
             WHERE e.payment_method IN ({placeholders})
-              AND e.status <> 'Deleted'
+              AND COALESCE(e.status, 'Paid') <> 'Deleted'
             ORDER BY e.expense_date ASC, e.id ASC
         """, tuple(matching_names))
         for r in g.cursor.fetchall():
+            ref = r["expense_number"] or f"EXP-{r.get('id', '')}"
+            part = f"खर्च ({r['category']}): {r['description'] or r.get('paid_to') or ''}"
             entries.append({
                 "date": str(r["expense_date"])[:10],
                 "type": "Expense",
-                "ref_no": r["expense_number"] or f"EXP-{r.get('id', '')}",
-                "particulars": f"खर्च ({r['category']}): {r['description'] or r.get('paid_to') or ''}",
+                "ref_no": ref,
+                "reference": ref,
+                "particulars": part,
+                "description": f"{ref} — {part}",
                 "inflow": 0.0,
                 "outflow": float(r["amount"] or 0)
             })
@@ -2977,11 +2995,15 @@ def get_account_statement(account_id):
             ORDER BY t.transfer_date ASC, t.id ASC
         """, (account_id,))
         for r in g.cursor.fetchall():
+            ref = f"TRF-{r['id']}"
+            part = f"अकाउंट ट्रांसफर (+): {r['from_account']} से" + (f" ({r['notes']})" if r.get('notes') else "")
             entries.append({
                 "date": str(r["transfer_date"])[:10],
                 "type": "Transfer IN",
-                "ref_no": f"TRF-{r['id']}",
-                "particulars": f"अकाउंट ट्रांसफर (+): {r['from_account']} से" + (f" ({r['notes']})" if r.get('notes') else ""),
+                "ref_no": ref,
+                "reference": ref,
+                "particulars": part,
+                "description": f"{ref} — {part}",
                 "inflow": float(r["amount"] or 0),
                 "outflow": 0.0
             })
@@ -2995,42 +3017,75 @@ def get_account_statement(account_id):
             ORDER BY t.transfer_date ASC, t.id ASC
         """, (account_id,))
         for r in g.cursor.fetchall():
+            ref = f"TRF-{r['id']}"
+            part = f"अकाउंट ट्रांसफर (-): {r['to_account']} को" + (f" ({r['notes']})" if r.get('notes') else "")
             entries.append({
                 "date": str(r["transfer_date"])[:10],
                 "type": "Transfer OUT",
-                "ref_no": f"TRF-{r['id']}",
-                "particulars": f"अकाउंट ट्रांसफर (-): {r['to_account']} को" + (f" ({r['notes']})" if r.get('notes') else ""),
+                "ref_no": ref,
+                "reference": ref,
+                "particulars": part,
+                "description": f"{ref} — {part}",
                 "inflow": 0.0,
                 "outflow": float(r["amount"] or 0)
             })
 
         # Sort entries chronologically
-        entries.sort(key=lambda x: (x["date"], 0 if x["type"] == "Opening Balance" else 1))
+        entries.sort(key=lambda x: (x["date"], x.get("ref_no") or ""))
 
-        # Compute running balance
-        running_bal = 0.0
-        filtered_entries = []
+        # Compute period opening balance (include transactions prior to from_date) and running balance
+        running_bal = opening_bal
         for e in entries:
-            running_bal += (e["inflow"] - e["outflow"])
-            e["balance"] = round(running_bal, 2)
-            # Apply date filters if requested
+            if from_date and e["date"] < from_date:
+                running_bal += (e["inflow"] - e["outflow"])
+
+        period_opening_bal = round(running_bal, 2)
+        open_date = from_date or (entries[0]["date"] if entries else str(acc.get("created_at") or "2026-01-01")[:10])
+        open_label = (
+            f"अवधि प्रारंभिक शेष (Balance before {from_date})"
+            if from_date
+            else "प्रारंभिक शेष (Opening Balance)"
+        )
+        filtered_entries = [{
+            "date": open_date,
+            "type": "Opening Balance",
+            "ref_no": "OPEN-BAL",
+            "reference": "OPEN-BAL",
+            "particulars": open_label,
+            "description": open_label,
+            "inflow": 0.0,
+            "outflow": 0.0,
+            "balance": period_opening_bal
+        }]
+
+        total_in = 0.0
+        total_out = 0.0
+        for e in entries:
             dt = e["date"]
-            if from_date and dt < from_date and e["type"] != "Opening Balance":
+            if from_date and dt < from_date:
                 continue
             if to_date and dt > to_date:
                 continue
+            running_bal += (e["inflow"] - e["outflow"])
+            e["balance"] = round(running_bal, 2)
+            total_in += float(e["inflow"] or 0)
+            total_out += float(e["outflow"] or 0)
             filtered_entries.append(e)
 
-        total_in = round(sum(e["inflow"] for e in filtered_entries), 2)
-        total_out = round(sum(e["outflow"] for e in filtered_entries), 2)
+        total_in = round(total_in, 2)
+        total_out = round(total_out, 2)
+        closing_bal = round(running_bal, 2)
 
         return jsonify({
             "success": True,
             "account": dict(acc),
+            "opening_balance": period_opening_bal,
+            "raw_opening_balance": round(opening_bal, 2),
             "statement": filtered_entries,
             "total_inflow": total_in,
             "total_outflow": total_out,
-            "closing_balance": round(running_bal, 2)
+            "closing_balance": closing_bal,
+            "current_balance": closing_bal
         })
     except Exception as e:
         print("Get Account Statement Error:", e)
@@ -11263,6 +11318,19 @@ def update_sale(invoice_id):
                             )
                         )
 
+        if not is_quotation:
+            g.cursor.execute(
+                "SELECT COALESCE(SUM(amount), 0) AS cp_total FROM customer_payments WHERE invoice_id = %s",
+                (invoice_id,)
+            )
+            cp_total = float((g.cursor.fetchone() or {}).get("cp_total") or 0)
+            if cp_total > 0 and paid_amount < cp_total:
+                paid_amount = round(min(grand_total, cp_total), 2)
+                if paid_amount >= grand_total:
+                    payment_status = "Paid"
+                elif paid_amount > 0:
+                    payment_status = "Partial"
+
         g.cursor.execute(
             """
             UPDATE sales_invoices
@@ -11389,9 +11457,9 @@ def delete_sale(invoice_id):
                 (invoice_id,)
             )
 
-        # Unlink customer payments if any
+        # Delete linked customer payments if the sale bill is deleted so deleted bills don't remain in Account Statement or Customer Ledger
         try:
-            g.cursor.execute("UPDATE customer_payments SET invoice_id = NULL WHERE invoice_id = %s", (invoice_id,))
+            g.cursor.execute("DELETE FROM customer_payments WHERE invoice_id = %s", (invoice_id,))
         except Exception:
             pass
 
@@ -11903,6 +11971,19 @@ def convert_quotation(invoice_id):
                                     (p_id, serial_value, invoice_id, invoice["customer_id"], today_str, today_str, w_end)
                                 )
 
+        if not is_quotation:
+            g.cursor.execute(
+                "SELECT COALESCE(SUM(amount), 0) AS cp_total FROM customer_payments WHERE invoice_id = %s",
+                (invoice_id,)
+            )
+            cp_total = float((g.cursor.fetchone() or {}).get("cp_total") or 0)
+            if cp_total > 0 and paid_amount < cp_total:
+                paid_amount = round(min(grand_total, cp_total), 2)
+                if paid_amount >= grand_total:
+                    payment_status = "Paid"
+                elif paid_amount > 0:
+                    payment_status = "Partial"
+
         g.cursor.execute(
             """
             UPDATE sales_invoices
@@ -12364,12 +12445,6 @@ def get_customer_ledger(customer_id):
             (customer_id,)
         )
         invoices = g.cursor.fetchall()
-        for inv in invoices:
-            inv["invoice_date"] = normalize_date_string(inv.get("invoice_date"))
-            inv["grand_total"] = float(inv.get("grand_total") or 0)
-            inv["paid_amount"] = float(inv.get("paid_amount") or 0)
-            inv["due_amount"] = round(inv["grand_total"] - inv["paid_amount"], 2)
-
         # Customer Payments
         g.cursor.execute(
             """
@@ -12377,14 +12452,25 @@ def get_customer_ledger(customer_id):
             FROM customer_payments cp
             LEFT JOIN sales_invoices si ON si.id = cp.invoice_id
             WHERE cp.customer_id = %s
+              AND (cp.invoice_id IS NULL OR si.id IS NOT NULL)
             ORDER BY cp.payment_date ASC, cp.id ASC
             """,
             (customer_id,)
         )
         payments = g.cursor.fetchall()
+        cp_by_invoice = {}
         for p in payments:
             p["payment_date"] = normalize_date_string(p.get("payment_date"))
             p["amount"] = float(p.get("amount") or 0)
+            if p.get("invoice_id"):
+                cp_by_invoice[p["invoice_id"]] = cp_by_invoice.get(p["invoice_id"], 0.0) + p["amount"]
+
+        for inv in invoices:
+            inv["invoice_date"] = normalize_date_string(inv.get("invoice_date"))
+            inv["grand_total"] = float(inv.get("grand_total") or 0)
+            linked_paid = cp_by_invoice.get(inv["id"], 0.0)
+            inv["paid_amount"] = round(min(inv["grand_total"], max(float(inv.get("paid_amount") or 0), linked_paid)), 2)
+            inv["due_amount"] = max(0.0, round(inv["grand_total"] - inv["paid_amount"], 2))
 
         total_billed = sum(inv["grand_total"] for inv in invoices)
         total_paid_invoices = sum(inv["paid_amount"] for inv in invoices)

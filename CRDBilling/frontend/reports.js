@@ -1312,12 +1312,13 @@ async function openValPassbookModal(accountId, accountName) {
         }
 
         const entries = result.statement || [];
-        const opening = Number(result.opening_balance) || 0;
-        const currentBal = Number(result.current_balance) || 0;
+        const opening = Number(result.opening_balance !== undefined && result.opening_balance !== null ? result.opening_balance : (result.account?.opening_balance ?? 0)) || 0;
+        const currentBal = Number(result.current_balance !== undefined && result.current_balance !== null ? result.current_balance : (result.closing_balance ?? 0)) || 0;
         const totalIn = Number(result.total_inflow) || 0;
         const totalOut = Number(result.total_outflow) || 0;
 
-        if (metaEl) metaEl.textContent = `कुल ${entries.length} एंट्रीज`;
+        const txCount = entries.filter(e => e.type !== 'Opening Balance').length;
+        if (metaEl) metaEl.textContent = `कुल ${txCount} लेन-देन (${entries.length} एंट्रीज)`;
 
         if (statsBar) {
             statsBar.innerHTML = `
@@ -1342,7 +1343,7 @@ async function openValPassbookModal(accountId, accountName) {
                 <tr>
                     <td style="white-space: nowrap;">${formatDate(e.date)}</td>
                     <td style="font-weight: 600;">${escapeHtml(e.type)}</td>
-                    <td style="font-size: 13px; color: #334155;">${escapeHtml(e.description || e.reference || '-')}</td>
+                    <td style="font-size: 13px; color: #334155;">${escapeHtml(((e.particulars || e.description || '').trim() && (e.ref_no || e.reference || '').trim() && !(e.particulars || e.description || '').includes((e.ref_no || e.reference || '').trim()) && (e.ref_no || e.reference || '').trim() !== 'OPEN-BAL') ? `[${(e.ref_no || e.reference || '').trim()}] ${(e.particulars || e.description || '').trim()}` : ((e.particulars || e.description || e.ref_no || e.reference || '').trim() || '-'))}</td>
                     <td style="text-align: right; color: #16a34a; font-weight: 600;">${inAmt > 0 ? '+₹ ' + inAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-'}</td>
                     <td style="text-align: right; color: #dc2626; font-weight: 600;">${outAmt > 0 ? '-₹ ' + outAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-'}</td>
                     <td style="text-align: right; font-weight: 700; color: #0f172a;">₹ ${runBal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>

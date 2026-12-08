@@ -956,6 +956,83 @@ def get_product_record_by_id(product_id):
     return g.cursor.fetchone()
 
 
+def adjust_product_location_stock(product_id, delta_qty, preferred_location_id=None):
+    """Keep product_location_stock synchronized whenever products.stock changes."""
+    if not product_id or not delta_qty:
+        return
+    delta = float(delta_qty)
+    if abs(delta) < 1e-9:
+        return
+
+    try:
+        g.cursor.execute("SELECT id FROM stock_locations WHERE is_default = 1 LIMIT 1")
+        def_row = g.cursor.fetchone()
+        default_loc_id = def_row["id"] if def_row else None
+        target_loc_id = preferred_location_id or default_loc_id
+
+        if delta > 0:
+            if not target_loc_id:
+                return
+            g.cursor.execute(
+                """
+                INSERT INTO product_location_stock (product_id, location_id, quantity)
+                VALUES (%s, %s, %s)
+                ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)
+                """,
+                (product_id, target_loc_id, delta)
+            )
+            return
+
+        remaining = abs(delta)
+        ordered_loc_ids = []
+        if target_loc_id:
+            ordered_loc_ids.append(target_loc_id)
+        if default_loc_id and default_loc_id not in ordered_loc_ids:
+            ordered_loc_ids.append(default_loc_id)
+
+        for loc_id in ordered_loc_ids:
+            if remaining <= 1e-9:
+                break
+            g.cursor.execute(
+                "SELECT id, quantity FROM product_location_stock WHERE product_id = %s AND location_id = %s LIMIT 1",
+                (product_id, loc_id)
+            )
+            row = g.cursor.fetchone()
+            if row and float(row.get("quantity") or 0) > 0:
+                avail = float(row["quantity"])
+                deduct = min(avail, remaining)
+                g.cursor.execute(
+                    "UPDATE product_location_stock SET quantity = GREATEST(0, quantity - %s) WHERE id = %s",
+                    (deduct, row["id"])
+                )
+                remaining -= deduct
+
+        if remaining > 1e-9:
+            g.cursor.execute(
+                """
+                SELECT id, quantity
+                FROM product_location_stock
+                WHERE product_id = %s AND quantity > 0
+                ORDER BY quantity DESC, id ASC
+                """,
+                (product_id,)
+            )
+            for row in g.cursor.fetchall():
+                if remaining <= 1e-9:
+                    break
+                avail = float(row["quantity"] or 0)
+                if avail <= 0:
+                    continue
+                deduct = min(avail, remaining)
+                g.cursor.execute(
+                    "UPDATE product_location_stock SET quantity = GREATEST(0, quantity - %s) WHERE id = %s",
+                    (deduct, row["id"])
+                )
+                remaining -= deduct
+    except Exception as loc_err:
+        print("Location stock sync notice (non-fatal):", loc_err)
+
+
 def normalize_document_items(raw_items, invoice_discount=0, default_tax_inclusive=True):
     """Calculate totals on the server instead of trusting browser-provided money values.
     Supports both tax-inclusive and tax-exclusive pricing per item or document.
@@ -7756,6 +7833,9 @@ def import_products():
                     track_serial,
                 )
             )
+            imported_pid = g.cursor.lastrowid
+            if stock > 0 and item_type != "Service":
+                adjust_product_location_stock(imported_pid, stock)
             imported += 1
         except Exception as exc:
             skipped += 1
@@ -8170,11 +8250,12 @@ def update_product(product_id):
         g.cursor.execute("SHOW COLUMNS FROM products")
         cols_in_db = {row["Field"] for row in g.cursor.fetchall()}
 
-        # Preserve purchase_price & secondary_purchase_price managed automatically by Purchase Entries
-        g.cursor.execute("SELECT purchase_price, secondary_purchase_price, status FROM products WHERE id = %s LIMIT 1", (product_id,))
+        # Preserve purchase_price, secondary_purchase_price & stock managed automatically by Purchase/Sales Entries
+        g.cursor.execute("SELECT purchase_price, secondary_purchase_price, stock, status FROM products WHERE id = %s LIMIT 1", (product_id,))
         existing_pp_row = g.cursor.fetchone() or {}
         purchase_price = float(existing_pp_row.get("purchase_price") or 0)
         secondary_purchase_price = float(existing_pp_row.get("secondary_purchase_price") or 0)
+        stock = float(existing_pp_row.get("stock") or 0) if item_type == "Product" else 0.0
         req_status = (data.get("status") or "").strip()
         if req_status not in {"Active", "Inactive"}:
             req_status = existing_pp_row.get("status") or "Active"
@@ -8212,23 +8293,6 @@ def update_product(product_id):
         update_values.append(product_id)
 
         g.cursor.execute(sql, tuple(update_values))
-
-        # Sync location stock safely
-        try:
-            if item_type != "Service":
-                g.cursor.execute("SELECT id FROM stock_locations WHERE is_default = 1 LIMIT 1")
-                def_loc = g.cursor.fetchone()
-                if def_loc:
-                    g.cursor.execute(
-                        """
-                        INSERT INTO product_location_stock (product_id, location_id, quantity)
-                        VALUES (%s, %s, %s)
-                        ON DUPLICATE KEY UPDATE quantity = VALUES(quantity)
-                        """,
-                        (product_id, def_loc["id"], stock)
-                    )
-        except Exception as loc_err:
-            print("Location stock update notice (non-fatal):", loc_err)
 
         g.db.commit()
 
@@ -9246,19 +9310,7 @@ def add_purchase():
                     )
                 )
 
-                if location_id:
-                    g.cursor.execute(
-                        """
-                        INSERT INTO product_location_stock (product_id, location_id, quantity)
-                        VALUES (%s, %s, %s)
-                        ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)
-                        """,
-                        (
-                            product_id,
-                            location_id,
-                            base_quantity
-                        )
-                    )
+                adjust_product_location_stock(product_id, base_quantity, location_id)
 
 
             # ----------------------------------
@@ -9782,11 +9834,7 @@ def update_purchase(purchase_id):
             qty = float(old.get("base_qty") or 0)
             if pid and old.get("item_type") != "Service":
                 g.cursor.execute("UPDATE products SET stock = stock - %s WHERE id = %s", (qty, pid))
-                if loc_id:
-                    g.cursor.execute(
-                        "UPDATE product_location_stock SET quantity = GREATEST(0, quantity - %s) WHERE product_id = %s AND location_id = %s",
-                        (qty, pid, loc_id)
-                    )
+                adjust_product_location_stock(pid, -qty, loc_id)
 
         # 2. Add new stock to products & location stock
         for new_item in validated_new_items:
@@ -9795,15 +9843,7 @@ def update_purchase(purchase_id):
             base_qty = new_item["base_quantity"]
             if pid and new_item["item_type"] != "Service":
                 g.cursor.execute("UPDATE products SET stock = stock + %s WHERE id = %s", (base_qty, pid))
-                if loc_id:
-                    g.cursor.execute(
-                        """
-                        INSERT INTO product_location_stock (product_id, location_id, quantity)
-                        VALUES (%s, %s, %s)
-                        ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)
-                        """,
-                        (pid, loc_id, base_qty)
-                    )
+                adjust_product_location_stock(pid, base_qty, loc_id)
 
         # 3. Delete old items and insert new items
         g.cursor.execute("DELETE FROM purchase_invoice_items WHERE purchase_invoice_id = %s", (purchase_id,))
@@ -10009,11 +10049,7 @@ def delete_purchase(purchase_id):
             qty = float(row.get("base_qty") or 0)
             if pid and row.get("item_type") != "Service":
                 g.cursor.execute("UPDATE products SET stock = GREATEST(0, stock - %s) WHERE id = %s", (qty, pid))
-                if loc_id:
-                    g.cursor.execute(
-                        "UPDATE product_location_stock SET quantity = GREATEST(0, quantity - %s) WHERE product_id = %s AND location_id = %s",
-                        (qty, pid, loc_id)
-                    )
+                adjust_product_location_stock(pid, -qty, loc_id)
 
         # 4. Delete product serials attached to this purchase
         g.cursor.execute("DELETE FROM product_serials WHERE purchase_invoice_id = %s", (purchase_id,))
@@ -10506,17 +10542,7 @@ def add_sale():
                         )
                     )
 
-                    g.cursor.execute(
-                        """
-                        UPDATE product_location_stock
-                        SET quantity = GREATEST(0, quantity - %s)
-                        WHERE product_id = %s AND location_id = (SELECT id FROM stock_locations WHERE is_default = 1 LIMIT 1)
-                        """,
-                        (
-                            base_quantity,
-                            product_id
-                        )
-                    )
+                    adjust_product_location_stock(product_id, -base_quantity)
 
 
                 # ----------------------------------
@@ -11089,15 +11115,7 @@ def update_sale(invoice_id):
                         """,
                         (delta, product_id)
                     )
-                    g.cursor.execute(
-                        """
-                        UPDATE product_location_stock
-                        SET quantity = GREATEST(0, quantity - %s)
-                        WHERE product_id = %s
-                          AND location_id = (SELECT id FROM stock_locations WHERE is_default = 1 LIMIT 1)
-                        """,
-                        (delta, product_id)
-                    )
+                    adjust_product_location_stock(product_id, -delta)
                 elif delta < 0:
                     g.cursor.execute(
                         """
@@ -11107,15 +11125,7 @@ def update_sale(invoice_id):
                         """,
                         (abs(delta), product_id)
                     )
-                    g.cursor.execute(
-                        """
-                        UPDATE product_location_stock
-                        SET quantity = quantity + %s
-                        WHERE product_id = %s
-                          AND location_id = (SELECT id FROM stock_locations WHERE is_default = 1 LIMIT 1)
-                        """,
-                        (abs(delta), product_id)
-                    )
+                    adjust_product_location_stock(product_id, abs(delta))
         elif existing_doc_type != "Quotation" and old_qty_by_product:
             # Converting Invoice -> Quotation: restore previously deducted stock
             for product_id, old_qty in old_qty_by_product.items():
@@ -11124,15 +11134,7 @@ def update_sale(invoice_id):
                         "UPDATE products SET stock = stock + %s WHERE id = %s",
                         (old_qty, product_id)
                     )
-                    g.cursor.execute(
-                        """
-                        UPDATE product_location_stock
-                        SET quantity = quantity + %s
-                        WHERE product_id = %s
-                          AND location_id = (SELECT id FROM stock_locations WHERE is_default = 1 LIMIT 1)
-                        """,
-                        (old_qty, product_id)
-                    )
+                    adjust_product_location_stock(product_id, old_qty)
 
         g.cursor.execute(
             "DELETE FROM sales_invoice_items WHERE invoice_id = %s",
@@ -11375,10 +11377,7 @@ def delete_sale(invoice_id):
                 qty = float(item.get("base_qty") or 0)
                 if pid and item.get("item_type") != "Service":
                     g.cursor.execute("UPDATE products SET stock = stock + %s WHERE id = %s", (qty, pid))
-                    g.cursor.execute(
-                        "UPDATE product_location_stock SET quantity = quantity + %s WHERE product_id = %s AND location_id = (SELECT id FROM stock_locations WHERE is_default = 1 LIMIT 1)",
-                        (qty, pid)
-                    )
+                    adjust_product_location_stock(pid, qty)
 
             # Release serials back to 'In Stock'
             g.cursor.execute(
@@ -11838,20 +11837,28 @@ def convert_quotation(invoice_id):
         g.cursor.execute("SELECT * FROM sales_invoice_items WHERE invoice_id = %s", (invoice_id,))
         items = g.cursor.fetchall()
 
-        # Check stock availability
+        # Check stock availability (using base_quantity, aggregated per product)
+        required_by_product = {}
+        prod_cache = {}
         for item in items:
             p_id = item["product_id"]
-            qty = float(item["quantity"] or 0)
-            if p_id:
-                prod = get_product_record_by_id(p_id)
-                if prod and prod.get("item_type") != "Service":
-                    g.cursor.execute("SELECT stock FROM products WHERE id = %s", (p_id,))
-                    stk = g.cursor.fetchone()
-                    if not stk or float(stk["stock"]) < qty:
-                        return jsonify({
-                            "success": False,
-                            "message": f"Stock पर्याप्त नहीं है for product: {prod.get('product_name')}"
-                        }), 400
+            qty = float(item.get("base_quantity") if item.get("base_quantity") is not None else (item["quantity"] or 0))
+            if p_id and qty > 0:
+                prod = prod_cache.get(p_id) or get_product_record_by_id(p_id)
+                if prod:
+                    prod_cache[p_id] = prod
+                    if prod.get("item_type") != "Service":
+                        required_by_product[p_id] = required_by_product.get(p_id, 0.0) + qty
+
+        for p_id, total_qty in required_by_product.items():
+            prod = prod_cache[p_id]
+            g.cursor.execute("SELECT stock FROM products WHERE id = %s", (p_id,))
+            stk = g.cursor.fetchone()
+            if not stk or float(stk["stock"] or 0) < total_qty:
+                return jsonify({
+                    "success": False,
+                    "message": f"Stock पर्याप्त नहीं है for product: {prod.get('product_name')}"
+                }), 400
 
         new_invoice_number = generate_document_number(
             "invoice-billing", "invoice_prefix", "next_invoice_number", "INV-"
@@ -11860,21 +11867,41 @@ def convert_quotation(invoice_id):
 
         for item in items:
             p_id = item["product_id"]
-            qty = float(item["quantity"] or 0)
+            qty = float(item.get("base_quantity") if item.get("base_quantity") is not None else (item["quantity"] or 0))
             if p_id:
-                prod = get_product_record_by_id(p_id)
+                prod = prod_cache.get(p_id) or get_product_record_by_id(p_id)
                 if prod and prod.get("item_type") != "Service":
-                    g.cursor.execute("UPDATE products SET stock = stock - %s WHERE id = %s", (qty, p_id))
+                    if qty > 0:
+                        g.cursor.execute("UPDATE products SET stock = stock - %s WHERE id = %s", (qty, p_id))
+                        adjust_product_location_stock(p_id, -qty)
                     ser = item.get("serial_number")
                     if ser:
-                        g.cursor.execute(
-                            """
-                            UPDATE product_serials
-                            SET status = 'Sold', sale_invoice_id = %s, customer_id = %s, sale_date = %s
-                            WHERE serial_number = %s AND product_id = %s
-                            """,
-                            (invoice_id, invoice["customer_id"], today_str, ser, p_id)
-                        )
+                        w_months = int(item.get("warranty_months") or prod.get("warranty_months") or 0)
+                        w_end = add_months_to_date(today_str, w_months) if w_months > 0 else None
+                        for serial_value in [s.strip() for s in str(ser).split(",") if s.strip()]:
+                            g.cursor.execute(
+                                "SELECT id FROM product_serials WHERE serial_number = %s AND product_id = %s LIMIT 1",
+                                (serial_value, p_id)
+                            )
+                            if g.cursor.fetchone():
+                                g.cursor.execute(
+                                    """
+                                    UPDATE product_serials
+                                    SET status = 'Sold', sale_invoice_id = %s, customer_id = %s, sale_date = %s,
+                                        warranty_start = %s, warranty_end = %s
+                                    WHERE serial_number = %s AND product_id = %s
+                                    """,
+                                    (invoice_id, invoice["customer_id"], today_str, today_str, w_end, serial_value, p_id)
+                                )
+                            else:
+                                g.cursor.execute(
+                                    """
+                                    INSERT INTO product_serials
+                                    (product_id, serial_number, sale_invoice_id, customer_id, sale_date, warranty_start, warranty_end, status)
+                                    VALUES (%s, %s, %s, %s, %s, %s, %s, 'Sold')
+                                    """,
+                                    (p_id, serial_value, invoice_id, invoice["customer_id"], today_str, today_str, w_end)
+                                )
 
         g.cursor.execute(
             """
@@ -11973,6 +12000,7 @@ def create_sales_return():
                 prod = get_product_record_by_id(product_id)
                 if prod and prod.get("item_type") != "Service":
                     g.cursor.execute("UPDATE products SET stock = stock + %s WHERE id = %s", (quantity, product_id))
+                    adjust_product_location_stock(product_id, quantity)
 
             if serial_number and product_id:
                 g.cursor.execute(
@@ -13385,6 +13413,7 @@ def add_service_job_part(service_id):
                         "message": f"पर्याप्त स्टॉक उपलब्ध नहीं है (Current stock: {stk['stock']})"
                     }), 400
                 g.cursor.execute("UPDATE products SET stock = stock - %s WHERE id = %s", (quantity, product_id))
+                adjust_product_location_stock(product_id, -quantity)
 
         g.cursor.execute(
             """
@@ -13428,6 +13457,7 @@ def remove_service_job_part(service_id, part_id):
             prod = get_product_record_by_id(product_id)
             if prod and prod.get("item_type") != "Service":
                 g.cursor.execute("UPDATE products SET stock = stock + %s WHERE id = %s", (quantity, product_id))
+                adjust_product_location_stock(product_id, quantity)
 
         g.cursor.execute("DELETE FROM service_job_parts WHERE id = %s", (part_id,))
         g.db.commit()
